@@ -51,14 +51,14 @@ export const withShortcuts=<T extends SearchBarCtor>(Base:T)=>class extends Base
     }
     if(action==='content.toggle'){if(!results||!this._contentHitControls.length)return false;this._toggleAllContentHits();return true;}
     if(action==='filter.open'||action==='sort.open'){
-      if(!results||this._mode==='web')return false;
+      if(!results||this._mode==='web'||this._isAiSearch())return false;
       if(action==='filter.open')this._openFilterView();else this._openSortView();return true;
     }
     if(action==='options.toggle'){this._contentToggleBtn.click();return true;}
     if(action==='tool.back'){if(this._resultToolView==='results')return false;this._returnToResults();return true;}
-    if(action==='mode.vault'||action==='mode.global'||action==='mode.web'){
+    if(action==='mode.vault'||action==='mode.global'||action==='mode.web'||action==='mode.ai'){
       if(this._resultToolView!=='results')return false;
-      this._selectMode(action==='mode.vault'?'vault':action==='mode.global'?'global':'web');return true;
+      this._selectMode(action==='mode.vault'?'vault':action==='mode.global'?'global':action==='mode.ai'?'ai':'web');return true;
     }
     if(action==='records.history'||action==='records.recent'){
       if(this._input.value.trim()||this._resultToolView!=='results'||action==='records.recent'&&!this.cfg.recentFilesEnabled)return false;

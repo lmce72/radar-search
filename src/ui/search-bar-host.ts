@@ -1,6 +1,7 @@
 import type {ChoiceMenu,ChoiceMenuInteraction} from './choice-menu.ts';
 import type {QuickExclusionMenu} from './quick-exclusion-menu.ts';
 import type {RichPreview} from './rich-preview.ts';
+import type {AiResults} from './ai-results.ts';
 import type {MarkdownElementKind} from '../search/markdown-elements.ts';
 import type { App, Command, TFile, Menu } from 'obsidian';
 import { Component } from 'obsidian';
@@ -66,6 +67,8 @@ export interface PagerOptions {
 
 /** Shared state owned by SearchBarComponent and used by the behavior mixins. */
 export interface SearchBarFields {
+  _aiResults:AiResults|null;
+  _activeEngineIds:string[]|null;
   plugin: RadarSearchPlugin;
   container: HTMLElement;
   app: App;
@@ -207,10 +210,12 @@ export interface SearchBarFields {
   _rebuildPresetOptions: (() => void) | null;
   _presetSelect: HTMLSelectElement | null;
   _panelTabRow: HTMLElement | null;
+  _panelHeading: HTMLElement | null;
   _panelTabVault: TabElement | null;
   _panelTabWeb: TabElement | null;
   _panelVaultSection: HTMLElement | null;
   _panelWebSection: HTMLElement | null;
+  _panelAiSection: HTMLElement | null;
   _panelActiveTab: 'vault' | 'web';
 
   _resultToolsEl: HTMLElement;
@@ -225,6 +230,13 @@ export interface SearchBarFields {
  * consumed by another mixin are typed precisely.
  */
 export interface SearchBarHost extends Component, SearchBarFields {
+  _isAiSearch():boolean;
+  _clearAiResults():void;
+  _showAiResults(query:string):void;
+  _selectResultCategory(category:ResultCategory):void;
+  _restoreAfterActivate():void;
+  _buildAiOptionsSection(container:HTMLElement):void;
+  _syncAiOptionsSection():void;
   _effectiveDefaultRecordView():'recent'|'history';
   _setDefaultRecordView(view:'recent'|'history'):void;
   _mkRecordDateNav(options:RecordDateNavOptions):HTMLElement;

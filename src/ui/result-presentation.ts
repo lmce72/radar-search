@@ -4,21 +4,40 @@ import {applyEngineFavicon} from '../shared/engine-icon.ts';
 import type {MenuChoice} from './choice-menu.ts';
 import {SPECIAL_SEARCH_OPTIONS,sourceOption,type SpecialSearchKey} from '../search/special-search-options.ts';
 import {type MarkdownElementKind} from '../search/markdown-elements.ts';
-import type {SearchSession, SearchGroup, SearchSettings,SettingsPatch,MarkdownResultMode} from '../types.ts';
+import type {SearchSession, SearchGroup, SearchSettings,SettingsPatch,MarkdownResultMode,ResultCategory} from '../types.ts';
 import type {SearchBarCtor} from './search-bar-host.ts';
 import {RESULT_CATEGORIES,resultCategoryStates,filterResultGroups} from '../search/result-categories.ts';
 import {markdownElementGroups} from '../search/markdown-result-items.ts';
 import {clearTimer} from '../shared/timers.ts';
+import {localDateKey} from '../history/date-range.ts';
+import {AI_ICON_ID} from '../shared/plugin-icon.ts';
 
 const SESSION_FIELDS={_searchMarkdown:'searchMarkdown',_contentSearch:'vaultContentSearch',_searchTags:'searchTags',_searchWikiLinks:'searchWikiLinks',
   _searchMdLinks:'searchMdLinks',_searchBookmarks:'searchBookmarks',_searchProperties:'searchProperties',_searchCommands:'searchCommands',
   _searchNonMarkdown:'searchNonMarkdown',_extendedContext:'extendedContext',_selectedPreset:'defaultPreset',
-  _limitContentResults:'limitContentResults',_vaultSortMode:'vaultSortMode',_activeEngineId:'activeEngineId'} as const;
+  _limitContentResults:'limitContentResults',_vaultSortMode:'vaultSortMode',_activeEngineId:'activeEngineId',_activeEngineIds:'activeEngineIds'} as const;
 
 export const withResultPresentation = <T extends SearchBarCtor>(Base: T) => class extends Base {
+  _selectResultCategory(category:ResultCategory):void {
+    const wasAi=this._isAiSearch(),query=this._input.value.trim();
+    this._resultCategory=category;this._preferredResultCategory=category;this._resultCategoryChosen=true;this._activeIdx=-1;
+    if(wasAi&&category!=='ai'){
+      // AI may have a newer query than the cached local groups. Never relabel old hits.
+      // AI 中可能已经修改查询词，切回本地类别时不能拿旧结果冒充新查询。
+      this._clearAiResults();this._lastGroups=[];this._dropdownInner.empty();
+      this._dropdownInner.createDiv({cls:'primecore-results-empty',text:'正在搜索…',attr:{role:'status'}});
+      this._renderResultCategories();
+      if(query)void this._doSearch(query,true);
+      else void this._showHistory(localDateKey());
+      return;
+    }
+    if(category==='ai'){void this._doSearch(query,true);return;}
+    this._renderDropdown(this._lastGroups||[]);
+    if(this._mode==='global'&&category==='web'&&query)void this._doSearch(query,true);
+  }
   getSearchSession():SearchSession {
     const settings=structuredClone(this.cfg);
-    for(const [field,key] of Object.entries(SESSION_FIELDS))Reflect.set(settings,key,(this as unknown as Record<string, unknown>)[field]);
+    for(const [field,key] of Object.entries(SESSION_FIELDS))Reflect.set(settings,key,structuredClone((this as unknown as Record<string, unknown>)[field]));
     return {temporaryFileTypes:this._temporaryFileTypes,markdownResultMode:this._markdownResultMode,...(this._temporarySearchOptions?{temporaryOptions:true}:{}),query:this._input?.value.trim()||'',mode:this._mode,category:this._resultCategory,quickExcludedPaths:[...this._quickExcludedPaths||[]],temporaryFilter:this._temporaryFilter?structuredClone(this._temporaryFilter):undefined,settings};
   }
   async applySearchSession(session:SearchSession) {
@@ -40,8 +59,12 @@ export const withResultPresentation = <T extends SearchBarCtor>(Base: T) => clas
     if(session.query)await this._doSearch(session.query);
   }
   _syncSearchAction() {
-    this._goBtn.setCssStyles({display: this._mode==='web'?'flex':'none'});
-    this._goBtn.setAttribute('aria-label','搜索互联网');
+    const manual=this._isAiSearch()&&this.cfg.aiSearchTrigger==='manual';
+    this._goBtn.toggleClass('primecore-ai-search-submit',manual);
+    this._goBtn.setCssStyles({display:this._mode==='web'||manual?'flex':'none',background:manual?'':'var(--background-primary)',color:manual?'':'var(--primecore-accent)',borderColor:manual?'':'color-mix(in srgb, var(--primecore-accent) 40%, transparent)'});
+    const icon=this._goBtn.querySelector<HTMLElement>('span');if(icon)this._setIcon(icon,manual?AI_ICON_ID:'search',16);
+    this._goBtn.setAttribute('aria-label',manual?'AI 搜索':'搜索互联网');
+    this._goBtn.setAttribute('title',manual?'AI 搜索':'搜索互联网');
   }
   _openResultsPage() {
     const session=this.getSearchSession();
@@ -143,10 +166,10 @@ export const withResultPresentation = <T extends SearchBarCtor>(Base: T) => clas
   }
   _renderResultCategories() {
     const el:HTMLElement=this._barLeft;if(!el)return;
-    this._temporaryControl?.setCssStyles({display:!this._input.value.trim()&&this._mode!=='web'?'inline-flex':'none'});
+    this._temporaryControl?.setCssStyles({display:!this._input.value.trim()&&this._mode!=='web'&&this._mode!=='ai'?'inline-flex':'none'});
     this._temporaryControl?.setAttribute('aria-busy',String(!!this._sourceModeSaving));
     const ordered=this.cfg.sourceOrder.map(id=>RESULT_CATEGORIES.find(category=>category.id===id)).filter(Boolean);
-    const categories=ordered.filter(category=>this._mode==='web'?category.id==='web':category.id!=='web'||this._mode==='global'&&this.cfg.engines.some(engine=>engine.enabled));
+    const categories=ordered.filter(category=>this._mode==='ai'?category.id==='ai':this._mode==='web'?category.id==='web':category.id==='ai'?this._mode==='global':category.id!=='web'||this._mode==='global'&&this.cfg.engines.some(engine=>engine.enabled));
     const idleNow=this._resultKind==='history'||!this._input.value.trim();
     if(idleNow&&el.dataset.context==='idle'&&el.dataset.mode===this._mode&&this._sourceMenu){
       const choices=categories.map(category=>{
@@ -182,17 +205,18 @@ export const withResultPresentation = <T extends SearchBarCtor>(Base: T) => clas
     if(this._temporaryInput){this._temporaryInput.checked=!!this._temporarySearchOptions;this._temporaryInput.disabled=!!this._sourceSaving;}
     this._temporaryTrack?.toggleClass('is-enabled',!!this._temporarySearchOptions);
     const menuChoices:MenuChoice[]=[];
+    const aiContext=this._isAiSearch();
     for(const [categoryIndex,category] of categories.entries()){
       const option=sourceOption(category.id);
       const enabled=option?this[option.field]:true;
       const state=states.find(value=>value.id===category.id);
       const count=state?.count||0;
-      const selected=!idle&&(category.id===this._resultCategory||this._mode==='web');
-      const disabled=!!this._sourceModeSaving||!idle&&(!enabled||!!state?.disabled);
-      const title=idle?(option?`${enabled?'关闭':'开启'}${category.label}${this._temporarySearchOptions?'（临时）':'（自动保存）'}`:category.id==='files'?'文件名搜索始终开启':'互联网来源请在搜索选项中配置'):`${category.label}，${count} 项结果`;
+      const selected=!idle&&(category.id===this._resultCategory||this._mode==='web'||this._mode==='ai');
+      const disabled=!!this._sourceModeSaving||!idle&&(!enabled||!aiContext&&!!state?.disabled);
+      const title=idle?(option?`${enabled?'关闭':'开启'}${category.label}${this._temporarySearchOptions?'（临时）':'（自动保存）'}`:category.id==='files'?'文件名搜索始终开启':'互联网来源请在搜索选项中配置'):aiContext?category.label:`${category.label}，${count} 项结果`;
       menuChoices.push({id:category.id,label:category.label,icon:category.icon,checked:idle?enabled:undefined,disabled:disabled||idle&&!option,keepOpen:idle,pin:idle&&categoryIndex===0,onSelect:()=>{
         if(idle&&option)void this._setSourceEnabled(option.key,!this[option.field]);
-        else{this._resultCategory=category.id;this._preferredResultCategory=category.id;this._resultCategoryChosen=true;this._renderDropdown(this._lastGroups||[]);if(this._mode==='global'&&category.id==='web'){const query=this._input.value.trim();if(query)void this._doSearch(query);}}
+        else this._selectResultCategory(category.id);
       }});
       const button=el.createEl('button',{cls:'primecore-result-tab',attr:{type:'button','data-category':category.id,'data-enabled':String(enabled),title,'aria-label':title}});
       button.draggable=true;
@@ -209,7 +233,7 @@ export const withResultPresentation = <T extends SearchBarCtor>(Base: T) => clas
       if(tabEngine)applyEngineFavicon(tabIcon,tabEngine,14,()=>this._setIcon(tabIcon,category.icon,14));
       else this._setIcon(tabIcon,category.icon,14);
       button.createSpan({cls:'primecore-result-tab-label',text:category.label});
-      if(!idle)button.createSpan({cls:'primecore-result-tab-count',text:String(count)});
+      if(!idle&&!aiContext)button.createSpan({cls:'primecore-result-tab-count',text:String(count)});
       button.dataset.baseTitle=title;
       this._listen(button,'mouseenter',()=>showElementHint(button));
       this._listen(button,'focus',()=>showElementHint(button));
@@ -222,7 +246,7 @@ export const withResultPresentation = <T extends SearchBarCtor>(Base: T) => clas
           void this._setSourceEnabled(option.key,!this[option.field]).then(()=>{if(focused)Array.from(el.querySelectorAll<HTMLButtonElement>('button')).find(control=>control.dataset.category===category.id)?.focus();});
           return;
         }
-        this._resultCategory=category.id;this._preferredResultCategory=category.id;this._resultCategoryChosen=true;this._activeIdx=-1;this._renderDropdown(this._lastGroups||[]);if(this._mode==='global'&&category.id==='web'){const query=this._input.value.trim();if(query)void this._doSearch(query);}
+        this._selectResultCategory(category.id);
       });
       this._listen(button,'keydown',event=>{
         if(event.altKey&&['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();const index=categories.findIndex(value=>value.id===category.id),target=categories[index+(event.key==='ArrowLeft'?-1:1)];if(target)this._reorderSources(category.id,target.id);return;}

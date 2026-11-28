@@ -1,7 +1,7 @@
 export const LABELS = {
   searchShortcuts:'自定义快捷键',
   vaultOptions:'搜索选项',excludePaths:'排除路径',defaultMode:'默认搜索模式',placeholderType:'占位文本模式',placeholder:'统一占位文本',
-  placeholder_global:'全局搜索占位文本',placeholder_vault:'Vault 搜索占位文本',placeholder_web:'互联网搜索占位文本',
+  placeholder_global:'全局搜索占位文本',placeholder_vault:'Vault 搜索占位文本',placeholder_web:'互联网搜索占位文本',placeholder_ai:'AI 搜索占位文本',
   browserTarget:'浏览器打开位置',historyRetentionMode:'历史显示范围',historyRetentionDays:'历史显示天数',
   recentFilesEnabled:'记录最近打开的内容',recentFilesDays:'最近打开保留天数',recentFilesLimit:'最近打开条数上限',defaultRecordView:'默认记录视图',newTabSearch:'新标签页 Radar Search 入口',searchMarkdown:'搜索 Markdown 元素',
   markdownElementTypes:'Markdown 元素类型',recentFileTypes:'自定义最近打开类型',recentTypeFilter:'最近打开类型过滤',warnUnknownFileType:'提示未知文件类型',fileTypeHandlers:'文件类型处理方式',tagResultMode:'标签结果显示方式',sourceOrder:'搜索种类顺序',
@@ -11,20 +11,20 @@ export const LABELS = {
   vaultContentSearch:'搜索正文',vaultContentSearchMaxResults:'正文结果上限',searchWikiLinks:'搜索内链',searchMdLinks:'搜索外链',
   searchBookmarks:'搜索书签',searchTags:'搜索标签',searchCommands:'搜索命令',searchNonMarkdown:'搜索非 Markdown 文件',
   searchProperties:'搜索 YAML 属性',extendedContext:'扩展正文上下文',defaultExpandContent:'默认展开内容',vaultSortMode:'结果排序',limitContentResults:'限制正文结果数量',
-  searchPresets:'搜索预设',defaultPreset:'默认预设',activeEngineId:'当前搜索引擎',webSources:'互联网信息源',
+  searchPresets:'搜索预设',defaultPreset:'默认预设',activeEngineId:'当前搜索引擎',activeEngineIds:'选中的搜索引擎',webSources:'互联网信息源',
   engines:'搜索引擎',searchIndex:'索引选项',debug:'开发者日志',
-  aiProvider:'AI 搜索平台',aiApiKey:'API Key',aiEndpoint:'自定义 API 地址',aiModel:'模型'
+  aiProvider:'AI 搜索平台',aiApiKey:'API Key',aiEndpoint:'自定义 API 地址',aiModel:'模型',aiSearchTrigger:'AI 搜索触发方式'
 };
 export const VAULT_OPTION_KEYS = [
   'vaultContentSearch','vaultContentSearchMaxResults','limitContentResults','vaultSortMode','extendedContext','defaultExpandContent',
   'searchMarkdown','markdownElementTypes','defaultMarkdownResultMode','searchNonMarkdown','attachmentFileTypes','searchBookmarks','searchTags','tagResultMode','searchCommands','searchProperties','defaultPreset'
 ];
 export const SETTINGS_GROUPS: [string,string[]][] = [
-  ['搜索栏',['defaultMode','placeholderType','placeholder','placeholder_global','placeholder_vault','placeholder_web','searchSheetBreakpoint']],
+  ['搜索栏',['defaultMode','placeholderType','placeholder','placeholder_global','placeholder_vault','placeholder_web','placeholder_ai','searchSheetBreakpoint']],
   ['搜索快捷键',['searchShortcuts']],
   ['Vault 搜索',['vaultOptions','dropdownPageSize','excludePaths','searchPresets']],
-  ['互联网搜索',['browserTarget','engines','activeEngineId','webSources']],
-  ['AI 搜索 · Preview',['aiProvider','aiApiKey','aiEndpoint','aiModel']],
+  ['互联网搜索',['browserTarget','engines','activeEngineIds','webSources']],
+  ['AI 搜索 · Preview',['aiSearchTrigger','aiProvider','aiApiKey','aiEndpoint','aiModel']],
   ['新标签页与最近打开',['newTabSearch','recentFilesEnabled','recentFilesDays','recentFilesLimit','defaultRecordView','recentFileTypes','fileTypeHandlers','warnUnknownFileType']],
   ['历史与索引',['historyRetentionMode','historyRetentionDays','historyPageSize','searchIndex','debug']]
 ];
@@ -43,23 +43,26 @@ export const DESCRIPTIONS = {
   placeholder_global:'按模式设置时显示；留空使用默认提示。',
   placeholder_vault:'按模式设置时显示；留空使用默认提示。',
   placeholder_web:'按模式设置时显示；留空使用默认提示。',
+  placeholder_ai:'按模式设置时显示；留空使用默认提示。',
   searchSheetBreakpoint:'视口窄于该宽度时，搜索选项使用底部卡片。',
   excludePaths:'填写目录、glob 或 regex: 正则；支持目录补全与常用规则。空列表表示不排除。',
   searchPresets:'白名单仅搜索规则匹配项，黑名单排除匹配项。支持目录、glob 和 regex: 正则，可添加常用预设。',
   defaultPreset:'默认使用的预设；修改名称或删除预设时会自动更新。',
   activeEngineId:'选择一个引擎，或同时使用所有已启用引擎。',
+  activeEngineIds:'点击切换选中状态；支持多个引擎。只有单选时显示该引擎图标，其余使用 globe。',
   historyRetentionMode:'永久或指定天数仅控制显示范围，不自动删除；选择不记录停止新增，已有记录仍可查看和清理。',
   engines:'搜索网址用 {q} 表示关键词。建议词接口可留空，启用后会把输入发送给该接口。标识自动生成，可通过“编辑”按钮修改。',
   webSources:'设置名称和域名，用于限定互联网搜索的信息来源。域名不含 https://。',
   searchIndex:'用下方开关配置全文索引，修改后点击保存。',
   debug:'排查问题时允许输出开发者日志；错误也会显示通知。',
   vaultSortMode:'相关度固定从高到低；修改/创建时间默认新→旧；名称默认 A→Z。可在这里选择升序或倒序。',
-  aiProvider:'Preview：从搜索选项面板的“AI 搜索”入口向平台提问。Tavily、Exa、Jina 提供免费额度；Brave Search、Serper、Perplexity 等可通过自定义接入。',
+  aiProvider:'在搜索框选择 AI 搜索；停止输入约 3.5 秒后请求并在结果区显示回答。',
+  aiSearchTrigger:'自动模式停止输入 3.5 秒后请求；手动模式仅点击双子星搜索键或按回车后请求。',
   aiApiKey:'仅保存在本插件 data.json；Preview 阶段请使用专用/可撤销的密钥。',
   aiEndpoint:'仅自定义平台需要；填写接收 POST JSON 的完整地址。',
   aiModel:'自定义平台或 OpenAI 兼容接口使用的模型名。'
 };
 export const PLACEHOLDERS = {
   placeholder:'例如：搜索笔记、命令或网页…',placeholder_global:'例如：搜索整个知识库…',
-  placeholder_vault:'例如：输入文件名、标签或正文关键词…',placeholder_web:'例如：搜索互联网…'
+  placeholder_vault:'例如：输入文件名、标签或正文关键词…',placeholder_web:'例如：搜索互联网…',placeholder_ai:'例如：向 AI 提问…'
 };

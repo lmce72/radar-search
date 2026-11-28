@@ -118,6 +118,8 @@ _mkPagerBar(parent: HTMLElement, opts: PagerOptions): HTMLElement | null {
         }
 
 _renderDropdown(groups: SearchGroup[]): void {
+            if(this._mode==='ai'||this._mode==='global'&&this._preferredResultCategory==='ai'){this._showAiResults(this._input.value.trim());return;}
+            if(this._aiResults)this._clearAiResults();
             groups=partitionFileGroups(groups);
             this._lastGroups=groups;
             if(this._resultToolView!=='results')return;
@@ -164,7 +166,7 @@ _renderDropdown(groups: SearchGroup[]): void {
             if(!groups.some(group=>group.items.length)) {
                 const empty=this._dropdownInner.createDiv({cls:'primecore-results-empty',attr:{role:'status'}});
                 this._setIcon(empty.createSpan({cls:'primecore-results-empty-icon',attr:{'aria-hidden':'true'}}),'inbox',64);
-                empty.createDiv({text:this._resultCategory==='markdown'&&!this.cfg.markdownElementTypes.length?'请选择要显示的 Markdown 元素':'什么都木有'});
+                empty.createDiv({text:this._resultCategory==='markdown'&&!this.cfg.markdownElementTypes.length?'请选择要显示的 Markdown 元素':(this._mode==='web'||this._resultCategory==='web')&&!this._resolveWebEngines().length?'请选择至少一个搜索引擎':'什么都木有'});
                 this._syncContentExpandButton();
                 this._showDropdown();return;
             }
@@ -176,7 +178,7 @@ _renderDropdown(groups: SearchGroup[]): void {
                 if (!this._groupPages.has(groupKey)) this._groupPages.set(groupKey, 1);
                 const groupPage   = Math.min(this._groupPages.get(groupKey), totalGroupPages);
                 this._groupPages.set(groupKey, groupPage);
-                const sortedItems=sortSearchItems<SearchItem>(group.items,this._vaultSortMode,path=>{const f=this.app.vault.getAbstractFileByPath(path);return f && 'stat' in f ? f : null;});
+                const sortedItems=this._mode==='web'||this._mode==='global'&&this._resultCategory==='web'?group.items:sortSearchItems<SearchItem>(group.items,this._vaultSortMode,path=>{const f=this.app.vault.getAbstractFileByPath(path);return f && 'stat' in f ? f : null;});
                 const slicedItems = sortedItems.slice((groupPage - 1) * pageSize, groupPage * pageSize);
 
                 if(groups.length>1&&group.title)this._dropdownInner.createDiv({cls:'primecore-result-source',text:group.title});

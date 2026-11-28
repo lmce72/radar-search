@@ -75,7 +75,7 @@ export class SettingsForm {
     this.fieldRows.get('historyRetentionDays')?.settingEl.toggle(this.plugin.settings.historyRetentionMode==='custom');
     for(const key of ['recentFilesDays','recentFilesLimit','defaultRecordView'])this.fieldRows.get(key)?.settingEl.toggle(this.plugin.settings.recentFilesEnabled);
     const perMode=this.plugin.settings.placeholderType==='custom';
-    for(const key of ['placeholder_global','placeholder_vault','placeholder_web']) {
+    for(const key of ['placeholder_global','placeholder_vault','placeholder_web','placeholder_ai']) {
       this.fieldRows.get(key)?.settingEl.toggle(perMode);
     }
   }
@@ -94,6 +94,33 @@ export class SettingsForm {
     }
     const row=new Setting(this.containerEl).setName((LABELS as Record<string,string>)[key]).setDesc((DESCRIPTIONS as Record<string,string>)[key]||'');
     this.fieldRows.set(key,row);this.refreshVisibility();
+    if(key==='activeEngineIds'){
+      const choices=row.controlEl.createDiv();
+      const controls:import('obsidian').ToggleComponent[]=[];
+      let saving=false;
+      const render=()=>{
+        const host=this.scrollHost(),scrollTop=host.scrollTop;
+        choices.empty();controls.length=0;
+        for(const engine of this.plugin.settings.engines.filter(engine=>engine.enabled)){
+          const selected=this.plugin.settings.activeEngineIds===null||this.plugin.settings.activeEngineIds.includes(engine.id);
+          new Setting(choices).setName(engine.name).addToggle(control=>{controls.push(control);control.setValue(selected).onChange(value=>{
+            // The group is one transaction; sibling changes cannot derive a second stale list.
+            // 整组共用一次保存事务，避免兄弟开关从旧已提交值派生而覆盖彼此的选择。
+            if(saving||!choices.isConnected||!choices.contains(control.toggleEl)){
+              const committed=this.plugin.settings.activeEngineIds;
+              control.setValue(committed===null||committed.includes(engine.id));return;
+            }
+            const enabled=this.plugin.settings.engines.filter(engine=>engine.enabled).map(engine=>engine.id);
+            const ids=new Set(this.plugin.settings.activeEngineIds??enabled);if(value)ids.add(engine.id);else ids.delete(engine.id);
+            const next=[...ids];saving=true;controls.forEach(toggle=>{toggle.setDisabled(true);});
+            void this.saveChanges({activeEngineIds:next,activeEngineId:next.length===1?next[0]:null}).then(()=>{
+              saving=false;if(choices.isConnected)render();
+            });
+          });});
+        }
+        if(host.isConnected)host.scrollTop=scrollTop;
+      };render();return;
+    }
     if(key==='attachmentFileTypes'){
       row.settingEl.addClass('primecore-setting-attachment-types');
       const editor=this.plugin.addChild(new AttachmentFilterEditor(row.controlEl,{getTypes:()=>this.plugin.settings.attachmentFileTypes,save:types=>this.save('attachmentFileTypes',types),notify:message=>new Notice(message)}));

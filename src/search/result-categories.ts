@@ -8,13 +8,15 @@ export const RESULT_CATEGORIES: {id:ResultCategory;label:string;icon:string;titl
   {id:'bookmarks',label:'书签',icon:'bookmark',titles:['书签匹配']},
   {id:'properties',label:'属性',icon:'braces',titles:['属性匹配']},
   {id:'commands',label:'命令',icon:'command',titles:['命令匹配']},
-  {id:'web',label:'互联网',icon:'globe',titles:[]}
+  {id:'web',label:'互联网',icon:'globe',titles:[]},
+  {id:'ai',label:'AI 搜索',icon:'sparkles',titles:['AI 搜索']}
 ];
 export function availableCategories(settings:SearchSettings,mode:SearchMode,query:string) {
   if(mode==='web')return [];
+  if(mode==='ai')return RESULT_CATEGORIES.filter(category=>category.id==='ai');
   const enabled:Record<ResultCategory,boolean>={files:true,nonMarkdown:settings.searchNonMarkdown,markdown:settings.searchMarkdown,content:settings.vaultContentSearch,tags:settings.searchTags||query.startsWith('#'),
     wikiLinks:settings.searchWikiLinks,mdLinks:settings.searchMdLinks,bookmarks:settings.searchBookmarks,properties:settings.searchProperties,
-    commands:settings.searchCommands,web:mode==='global'&&settings.engines.some(e=>e.enabled)};
+    commands:settings.searchCommands,web:mode==='global'&&settings.engines.some(e=>e.enabled),ai:mode==='global'};
   // Top-bar order is also the default-view order: the first category is the default,
   // and an empty one falls through to the next enabled category in this order.
   // 顶栏顺序即默认视图顺序：第一个为默认，没有结果时按此顺序自动跳到下一个可用类别。
@@ -29,7 +31,7 @@ export function filterResultGroups<T extends {title?:string}>(groups:T[],categor
 export function resultCategoryStates(settings:SearchSettings,mode:SearchMode,query:string,groups:{title?:string;items:unknown[]}[],selected:ResultCategory) {
   const categories=availableCategories(settings,mode,query).map(category=>{
     const count=filterResultGroups(groups,category.id).reduce((n,group)=>n+group.items.length,0);
-    return {...category,count,disabled:count===0&&category.id!=='markdown'&&category.id!=='nonMarkdown'&&!(category.id==='web'&&mode==='global')};
+    return {...category,count,disabled:count===0&&category.id!=='ai'&&category.id!=='markdown'&&category.id!=='nonMarkdown'&&!(category.id==='web'&&mode==='global')};
   });
   const active=categories.find(category=>category.id===selected&&!category.disabled)||categories.find(category=>!category.disabled);
   return categories.map(category=>({...category,selected:category===active}));

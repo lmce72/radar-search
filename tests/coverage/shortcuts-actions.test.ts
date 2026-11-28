@@ -6,9 +6,9 @@ const settle=async()=>{for(let at=0;at<30;at++)await Promise.resolve();};
 test('shortcut actions select each enabled category, loop and activate/paginate real rendered rows',async()=>{
  const f=await searchbarFixture({searchNonMarkdown:true,searchMarkdown:true,searchTags:true,searchBookmarks:true,searchProperties:true,searchCommands:true,dropdownPageSize:1});try{
   let opened=-1;f.bar._input.value='result';
-  const groups=RESULT_CATEGORIES.filter(category=>category.titles.length).map(category=>({title:category.titles[0],items:Array.from({length:2},(_,i)=>({label:'result '+i,action:()=>{opened=i;}}))}));
+  const groups=RESULT_CATEGORIES.filter(category=>category.titles.length&&category.id!=='ai').map(category=>({title:category.titles[0],items:Array.from({length:2},(_,i)=>({label:'result '+i,action:()=>{opened=i;}}))}));
   f.bar._renderDropdown(groups);
-  for(const category of RESULT_CATEGORIES.filter(category=>category.titles.length)){
+  for(const category of RESULT_CATEGORIES.filter(category=>category.titles.length&&category.id!=='ai')){
    expect(f.bar._runShortcutAction('category.'+category.id as 'category.files')).toBe(true);expect(f.bar._resultCategory).toBe(category.id);
   }
   expect(f.bar._runShortcutAction('category.next')).toBe(true);expect(f.bar._resultCategory).toBe('files');

@@ -42,6 +42,19 @@ test('layout, activation and focus rebind the observer after an asynchronously d
  }
 });
 
+test('a detached Markdown host reconnects to an existing parent without notifications and is later fully released',async()=>{
+ const f=await searchbarFixture();try{
+  const view=f.app.workspace.getActiveViewOfType().containerEl,existing=f.env.document.body.createDiv();
+  view.append(f.container);await delay(20);
+  view.remove();await delay(190);expect(f.bar._disposed).toBe(false);
+  existing.append(view);await delay(190);
+  const leaves=spyOn(f.app.workspace,'getLeavesOfType').mockImplementation(()=>[]);
+  view.remove();await delay(190);
+  expect(f.bar._disposed).toBe(true);expect(f.bar._dropdown.isConnected).toBe(false);
+  expect(f.plugin.components.size).toBe(0);leaves.mockRestore();
+ }finally{await f.cleanup();}
+});
+
 test('layout jitter preserves focused records across width changes and dead inputs request recovery',async()=>{
  const f=await searchbarFixture();try{
   f.bar._input.focus();await settle();expect(f.bar._resultKind).toBe('history');
@@ -122,13 +135,13 @@ test('scope/options ownership and outside pointer keep child controls usable and
  }finally{await f.cleanup();}
 });
 
-test('web execution uses selected/fallback engines, records literal URLs and ignores empty submissions',async()=>{
+test('web execution uses selected engines, never falls back to another engine and ignores empty submissions',async()=>{
  const f=await searchbarFixture({engines:[{id:'first',name:'First',url:'https://first.invalid/?q={q}',suggest:'',enabled:true},{id:'second',name:'Second',url:'https://second.invalid/?q={q}',suggest:'',enabled:true}]});try{
   const urls:string[]=[];spyOn(f.bar,'_openUrl').mockImplementation(url=>{urls.push(url);});const records=spyOn(f.bar,'_recordHistory');
-  f.bar._selectMode('web',false);f.bar._input.value='x & 中文';f.bar._activeEngineId='second';f.bar._goBtn.click();await settle();
+  f.bar._selectMode('web',false);f.bar._input.value='x & 中文';f.bar._activeEngineIds=['second'];f.bar._goBtn.click();await settle();
   expect(urls).toEqual(['https://second.invalid/?q=x%20%26%20%E4%B8%AD%E6%96%87']);expect(records).toHaveBeenCalledWith('Second','x & 中文',{kind:'url',url:urls[0]});
-  f.bar._activeEngineId='missing';f.bar._executeSearch();expect(urls[1]).toContain('first.invalid');
-  f.bar._activeEngineId=null;f.bar._executeSearch();expect(urls[2]).toContain('first.invalid');
+  f.bar._activeEngineIds=['missing'];f.bar._executeSearch();expect(urls).toHaveLength(1);
+  f.bar._activeEngineIds=null;f.bar._executeSearch();expect(urls[1]).toContain('first.invalid');expect(urls[2]).toContain('second.invalid');
   f.bar.cfg.engines=[];f.bar._executeSearch();expect(urls).toHaveLength(3);
   f.bar._input.value=' ';const count=records.mock.calls.length;f.bar._executeSearch();expect(records.mock.calls).toHaveLength(count);expect(f.errors).toEqual([]);
  }finally{await f.cleanup();}

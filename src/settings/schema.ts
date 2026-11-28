@@ -8,7 +8,7 @@ import {normalizeExtension} from '../history/recent-types.ts';
 export const DEFAULT_SETTINGS: SearchSettings = {
   searchShortcuts:structuredClone(DEFAULT_SEARCH_SHORTCUTS),
   excludePaths: [], defaultMode: 'vault', placeholderType: 'unified', placeholder: '',
-  placeholder_global: '', placeholder_vault: '', placeholder_web: '',
+  placeholder_global: '', placeholder_vault: '', placeholder_web: '',placeholder_ai:'',
   browserTarget: 'external', historyRetentionMode: 'forever', historyRetentionDays: 30,
   sourceOrder:RESULT_CATEGORIES.map(category=>category.id),recentFileTypes:[],recentTypeFilter:[],warnUnknownFileType:true,fileTypeHandlers:{},tagResultMode:'tags',defaultMarkdownResultMode:'documents',attachmentFileTypes:[],
   recentFilesEnabled: false, recentFilesDays: 1, recentFilesLimit: 50, newTabSearch: true, defaultRecordView: 'recent', searchMarkdown: false, markdownElementTypes:[...ALL_MARKDOWN_ELEMENTS],
@@ -17,7 +17,7 @@ export const DEFAULT_SETTINGS: SearchSettings = {
   searchWikiLinks: false, searchMdLinks: false, searchBookmarks: false, searchTags: true,
   searchCommands: true, searchNonMarkdown: false, searchProperties: false, extendedContext: true,defaultExpandContent:true,
   vaultSortMode: 'relevance', limitContentResults: false, searchPresets: [], defaultPreset: '',
-  activeEngineId: null, webSources: [
+  activeEngineId: null, activeEngineIds:null,webSources: [
     {label:'GitHub',domain:'github.com'}, {label:'Reddit',domain:'reddit.com'},
     {label:'StackOverflow',domain:'stackoverflow.com'}, {label:'Scholar',domain:'scholar.google.com'},
     {label:'YouTube',domain:'youtube.com'}, {label:'Hacker News',domain:'news.ycombinator.com'}
@@ -30,11 +30,11 @@ export const DEFAULT_SETTINGS: SearchSettings = {
     {id:'perplexity',name:'Perplexity AI',url:'https://www.perplexity.ai/search?q={q}',suggest:'',enabled:false}
   ],
   searchIndex: {enabled:true,content:true,bigrams:true,debug:false}, debug:false,
-  aiProvider:'tavily',aiApiKey:'',aiEndpoint:'',aiModel:'gpt-4o-mini'
+  aiProvider:'tavily',aiApiKey:'',aiEndpoint:'',aiModel:'gpt-4o-mini',aiSearchTrigger:'auto'
 };
 
 export const CHOICES = {
-  defaultMode: {vault:'Vault 内搜索',global:'全局搜索',web:'互联网搜索'},
+  defaultMode: {vault:'Vault 内搜索',global:'全局搜索',web:'互联网搜索',ai:'AI 搜索'},
   placeholderType: {unified:'统一占位文本',custom:'按搜索模式设置'},
   browserTarget: {external:'外部浏览器',internal:'Obsidian 标签页','internal-window':'Obsidian 独立窗口'},
   historyRetentionMode: {forever:'永久',custom:'指定天数',disabled:'不记录'},
@@ -42,6 +42,7 @@ export const CHOICES = {
   defaultMarkdownResultMode:{documents:'按文档',elements:'针对元素'},
   defaultRecordView: {recent:'最近打开',history:'搜索历史'},
   aiProvider: {tavily:'Tavily（免费额度，AI 摘要+来源）',exa:'Exa（免费额度，搜索来源）',jina:'Jina AI Search（免费额度，网页摘要）',custom:'自定义 / 其它 API'},
+  aiSearchTrigger:{auto:'自动（停止输入 3.5 秒）',manual:'手动（点击搜索键或按回车）'},
   vaultSortMode: {relevance:'相关度（高→低）','mtime-desc':'修改时间：新→旧','mtime-asc':'修改时间：旧→新','ctime-desc':'创建时间：新→旧','ctime-asc':'创建时间：旧→新','alpha-asc':'名称：A→Z','alpha-desc':'名称：Z→A'}
 };
 
@@ -82,6 +83,8 @@ export function validateSetting(key: string, value: unknown): unknown {
   if (key==='searchPresets' && !(value as Array<Record<string, unknown>>).every(item=>item && typeof item.name==='string' && item.name && ['白名单','黑名单'].includes(toText(item.mode)) && Array.isArray(item.excludeFolders) && (item.excludeFolders as unknown[]).every(path=>typeof path==='string') && (item.icon===undefined || typeof item.icon==='string'))) throw new Error('预设需要 name、mode（白名单/黑名单）、excludeFolders 数组及可选 Lucide icon');
   if (key==='webSources' && !(value as Array<Record<string, unknown>>).every(item=>item && typeof item.label==='string' && item.label && typeof item.domain==='string' && /^[a-z0-9.-]+(?::\d+)?(?:\/[^\s]*)?$/i.test(item.domain))) throw new Error('信息源需要 label 和不含协议的 domain');
   if (key==='activeEngineId' && value!==null && typeof value!=='string') throw new Error('引擎 ID 必须是文本或 null');
+  if(key==='activeEngineIds'&&value!==null&&(!Array.isArray(value)||!value.every(id=>typeof id==='string'&&!!id)||new Set(value).size!==value.length))throw Error('选中的搜索引擎需要唯一 ID 列表，或 null 表示全部');
+  if(key==='aiSearchTrigger'&&value!=='auto'&&value!=='manual')throw new Error('AI 搜索触发方式必须是 auto 或 manual');
   if (key==='searchIndex') {
     if (!value || typeof value!=='object' || Array.isArray(value) || !Object.values(value as Record<string, unknown>).every(item=>typeof item==='boolean')) throw new Error('需要布尔值组成的 JSON 对象');
     if (Object.keys(value).some(option=>!['enabled','content','bigrams','debug'].includes(option))) throw new Error('未知索引选项');
@@ -104,6 +107,10 @@ export function normalizeSettings(input: unknown, onInvalid: (key:string,error:E
   }
   result.sourceOrder=[...result.sourceOrder,...RESULT_CATEGORIES.map(category=>category.id).filter(id=>!result.sourceOrder.includes(id))];
   result.searchIndex={...DEFAULT_SETTINGS.searchIndex,...result.searchIndex};
+  // Migrate single-engine preferences once; an explicit empty list means none selected.
+  // 旧版单选仅迁移一次；新版空数组明确表示没有选中引擎。
+  if(source.activeEngineIds===undefined)result.activeEngineIds=result.activeEngineId?[result.activeEngineId]:null;
+  else result.activeEngineId=result.activeEngineIds?.length===1?result.activeEngineIds[0]:null;
   if(source.searchShortcuts===undefined){try{result.searchShortcuts=migrateSearchShortcuts(source);}catch(error){onInvalid('searchShortcuts',error as Error);}}
   return result;
 }

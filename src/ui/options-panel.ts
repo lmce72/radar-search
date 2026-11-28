@@ -31,6 +31,7 @@ _buildScopeMenu() {
                 { mode: "global", icon: "compass", label: "全局搜索" },
                 { mode: "vault",  icon: "vault",  label: "Vault 内搜索" },
                 { mode: "web",    icon: "globe",  label: "互联网搜索" }
+                ,{mode:'ai',icon:'sparkles',label:'AI 搜索'}
             ];
 
             for (const m of modes) {
@@ -168,7 +169,10 @@ _buildVaultSearchPanel() {
             headerActions.appendChild(settingsButton);
             headerActions.appendChild(closeBtn);
             const header = this._mkFloatHeader(this._vaultSearchPanel, '', headerActions);
-            header.querySelector('.primecore-panel-heading')?.remove();
+            // The heading is only shown where a single section owns the panel (AI).
+            // 面板标题仅在单一区域独占时显示（AI）；Vault/Web 用标签或区域标题。
+            this._panelHeading = header.querySelector<HTMLElement>('.primecore-panel-heading');
+            this._panelHeading?.setCssStyles({display: 'none'});
 
             // ── Tab 行（仅 global 模式显示，切换 vault/web 两栏）────────────────
             this._panelTabRow = header.createDiv({cls: 'primecore-panel-tabs primecore-result-tabs', attr: {role: 'tablist', 'aria-label': '搜索选项分类'}});
@@ -368,6 +372,11 @@ _buildVaultSearchPanel() {
             this._panelWebSection = this._vaultSearchPanel.createDiv();
             this._panelWebSection.setCssStyles({display: "none"});
             this._buildWebOptionsSection(this._panelWebSection);
+
+            // ── AI 搜索选项区（仅 AI 模式显示）──────────────────────────────
+            this._panelAiSection = this._vaultSearchPanel.createDiv({cls:'primecore-ai-panel-section'});
+            this._panelAiSection.setCssStyles({display: "none"});
+            this._buildAiOptionsSection(this._panelAiSection);
         }
 
 _applyPanelBtnStyle(_panelOpen: boolean): void {
@@ -380,6 +389,7 @@ _applyPanelBtnStyle(_panelOpen: boolean): void {
 _switchPanelTab(tab: 'vault' | 'web'): void {
             if (!this._panelVaultSection || !this._panelWebSection) return;
             this._panelActiveTab = tab;
+            this._panelAiSection?.setCssStyles({display: "none"});
             const showVault = tab === "vault";
             this._panelVaultSection.setCssStyles({display: showVault ? "block" : "none"});
             this._panelWebSection.setCssStyles({display: showVault ? "none"  : "block"});
@@ -397,14 +407,21 @@ _switchPanelTab(tab: 'vault' | 'web'): void {
 _refreshPanelForMode(mode: SearchMode): void {
             if (!this._panelTabRow) return;
             const isGlobal = mode === "global";
-            // global 模式显示双 tab；vault/web 模式只显示对应区域。
+            // global 模式显示双 tab；vault/web/ai 模式只显示对应区域。
+            // Global shows both tabs; vault/web/AI show only their own section.
             this._panelTabRow.setCssStyles({display: isGlobal ? "flex" : "none"});
+            if (this._panelHeading) {
+                this._panelHeading.setText(mode === "ai" ? "AI 搜索设置" : "");
+                this._panelHeading.setCssStyles({display: mode === "ai" ? "" : "none"});
+            }
+            if (mode === "ai") this._syncAiOptionsSection();
+            this._panelAiSection?.setCssStyles({display: mode === "ai" ? "block" : "none"});
             if (mode === "vault") {
                 this._panelVaultSection.setCssStyles({display: "block"});
                 this._panelWebSection.setCssStyles({display: "none"});
-            } else if (mode === "web") {
+            } else if (mode === "web"||mode==='ai') {
                 this._panelVaultSection.setCssStyles({display: "none"});
-                this._panelWebSection.setCssStyles({display: "block"});
+                this._panelWebSection.setCssStyles({display: mode === "web" ? "block" : "none"});
             } else {
                 this._switchPanelTab("vault");
             }

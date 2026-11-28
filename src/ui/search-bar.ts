@@ -1,4 +1,5 @@
 import {withShortcuts} from './shortcuts.ts';
+import {withAiSearch} from './ai-search.ts';
 import {withRecentFilters} from './recent-filters.ts';
 import {withAttachmentFilters} from './attachment-filters.ts';
 import { Component } from 'obsidian';
@@ -23,7 +24,7 @@ import {withQuickFiltering} from './quick-filtering.ts';
 import {withResultTools} from './result-tools.ts';
 import {withResultPresentation} from './result-presentation.ts';
 import type {SearchBarCtor} from './search-bar-host.ts';
-const mixins: Array<(Base: SearchBarCtor) => SearchBarCtor> = [withShortcuts,withAttachmentFilters,withRecentFilters,withQuickFiltering,withResultTools, withResultPresentation, withLayout, withPanel, withWebOptions, withNavigation, withResults, withSnippets, withIndexIntegration, withVaultSearch, withGlobalSearch, withWebSearch, withInteractions, withMetadataSearch, withHistory, withEvents];
+const mixins: Array<(Base: SearchBarCtor) => SearchBarCtor> = [withAiSearch,withShortcuts,withAttachmentFilters,withRecentFilters,withQuickFiltering,withResultTools, withResultPresentation, withLayout, withPanel, withWebOptions, withNavigation, withResults, withSnippets, withIndexIntegration, withVaultSearch, withGlobalSearch, withWebSearch, withInteractions, withMetadataSearch, withHistory, withEvents];
 const Behavior: SearchBarCtor = mixins.reduce<SearchBarCtor>((Base, mixin) => mixin(Base), Component as unknown as SearchBarCtor);
 export class SearchBarComponent extends Behavior {
 constructor(plugin:RadarSearchPlugin, container:HTMLElement, options:SearchMountOptions={}) {
@@ -40,6 +41,7 @@ constructor(plugin:RadarSearchPlugin, container:HTMLElement, options:SearchMount
             this._contentAllExpanded=cfg.defaultExpandContent;this._markdownExpanded=cfg.defaultExpandContent;
             this._popupRoots=new Set();this._choiceMenus=new Set();this._sourceMenu=null;this._categoryMenu=null;this._sourceMenuParent=null;this._recentMenu=null;
             this._richPreview=null;this._markdownFilterTimer=null;this._markdownFilterEl=null;
+            this._aiResults=null;
             this._markdownResultMode=cfg.defaultMarkdownResultMode;this._markdownResultMenu=null;this._markdownDefaultSaving=false;
             this._attachmentFilterEditor=null;this._temporaryFileTypes=false;this._attachmentModeSaving=false;this._attachmentPending=0;this._attachmentVersion=0;
             this._temporarySearchOptions=false;this._sourceSaving=false;this._sourceModeSaving=false;this._sourcePending=0;this._sourceVersions=new Map();this._recordHeader=null;this._temporaryControl=null;this._temporaryInput=null;this._temporaryTrack=null;
@@ -150,6 +152,7 @@ constructor(plugin:RadarSearchPlugin, container:HTMLElement, options:SearchMount
             // ── 互联网搜索扩展状态 ────────────────────────────────────────────
             // 当前选中引擎 id（null = 使用所有已启用引擎）
             this._activeEngineId  = cfg.activeEngineId || null;
+            this._activeEngineIds=cfg.activeEngineIds===null?null:[...cfg.activeEngineIds];
             // 信息源编辑模式开关
             this._webEditMode     = false;
             // 信息源 chip 行 DOM 引用（编辑模式重渲染用）
@@ -164,6 +167,7 @@ constructor(plugin:RadarSearchPlugin, container:HTMLElement, options:SearchMount
   get internalApp(): import('./search-bar-host.ts').InternalApp { return this.app as unknown as import('./search-bar-host.ts').InternalApp; }
   _log(level: 'log' | 'warn' | 'error', ...args: unknown[]) { this.plugin.report(level, ...args); }
   _setSearchButtonBackground(button: HTMLElement, hovering = false) {
+    if(button===this._goBtn&&button.hasClass('primecore-ai-search-submit'))return;
     button.setCssStyles({background: hovering ? 'var(--background-secondary)' : 'var(--background-primary)'});
   }
   _syncInputBorder() {
@@ -196,6 +200,7 @@ constructor(plugin:RadarSearchPlugin, container:HTMLElement, options:SearchMount
 
     this.register(() => {
       this._richPreview?.unload();this._idleMenu?.hide();this._idleMenu=null;
+      this._clearAiResults();
       this._disposed = true; ++this._historyVer; ++this._vaultSearchVer; ++this._webSearchVer;
       clearTimer(this._debounceTimer);
       this._timers.forEach(id => clearTimer(id)); this._timers.clear();

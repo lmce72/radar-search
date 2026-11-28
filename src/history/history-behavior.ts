@@ -372,6 +372,10 @@ _onInput(value: string) {
             this._activeIdx=-1;
             clearTimer(this._debounceTimer);
             const q = value.trim();
+            if(this._mode==='ai'||this._mode==='global'&&this._preferredResultCategory==='ai'){
+                void this._doSearch(q,true);return;
+            }
+            this._aiResults?.cancel();
             if (!q) {
                 // 输入清空时显示历史而非直接关闭
                 this._debounceTimer = this._later(() => {
@@ -390,16 +394,19 @@ _onInput(value: string) {
 
 _doSearch(q: string, keepCategory = false): Promise<void> {
             ++this._historyVer;
+            const ai=this._mode==='ai'||this._mode==='global'&&this._preferredResultCategory==='ai';
             if(this._lastQuery!==q){
                 this._contentAllExpanded=this.cfg?.defaultExpandContent??true;this._markdownExpanded=this._contentAllExpanded;
                 // A new query starts from the pinned top-bar category; empty results still
                 // fall through to the next enabled category. / 新查询从顶栏第一个（默认）类别开始，
                 // 没有结果时仍自动跳到下一个可用类别。
-                if(!keepCategory){this._resultCategoryChosen=false;this._preferredResultCategory=this.cfg.sourceOrder[0]??'files';}
+                if(!keepCategory&&!ai){this._resultCategoryChosen=false;this._preferredResultCategory=this.cfg.sourceOrder[0]??'files';}
             }
             this._lastQuery=q;
             this._historyQuery=q;
             this._lastInputValue=this._input.value;
+            if(ai||this._mode==='global'&&this._preferredResultCategory==='ai'){this._showAiResults(q);return Promise.resolve();}
+            if(this._aiResults)this._clearAiResults();
             if (this._mode === "vault")  return this._searchVault(q);
             if (this._mode === "web")    return this._searchWeb(q);
             return this._searchGlobal(q);
@@ -435,7 +442,8 @@ _recordHistory(file?: string, query?: string, target?: HistoryTarget): void {
                 const inputQuery=this._input?.value?.trim()??'';
                 const q=(query??(inputQuery||this._historyQuery)??'').trim();
                 if(!q)return;
-                const base=`${this._mode}\u0000${q}`;
+                const mode=this._mode==='global'&&this._preferredResultCategory==='ai'?'ai':this._mode;
+                const base=`${mode}\u0000${q}`;
                 if(this._historySavedSig!==base) {this._historySavedSig=base;this._historySavedKeys.clear();}
                 const key=JSON.stringify(target)??file??'';
                 // 关闭浮层时没有具体目标：本次查询已有任意记录就不再补一条；
@@ -443,7 +451,7 @@ _recordHistory(file?: string, query?: string, target?: HistoryTarget): void {
                 if(file===undefined) {if(this._historySavedKeys.size>0)return;}
                 else if(this._historySavedKeys.has(key))return;
                 this._historySavedKeys.add(key);
-                void this._saveToHistory(q,this._mode,file,target);
+                void this._saveToHistory(q,mode,file,target);
             } catch(error) {this._log('error','[SearchBar] 记录搜索历史失败:',error);}
         }
 
@@ -692,9 +700,9 @@ _renderHistoryDropdown(date: string, records: import("../types.ts").SearchHistor
                 });
                 emptyEl.textContent = "暂无搜索记录";
             } else {
-                const modeLabel = { global: "全局", vault: "Vault", web: "Web" };
+                const modeLabel = { global: "全局", vault: "Vault", web: "Web",ai:'AI' };
                 // vault/global → vault 图标；web → globe 图标
-                const modeIcon  = { vault: "vault", global: "vault", web: "globe" };
+                const modeIcon  = { vault: "vault", global: "vault", web: "globe",ai:'sparkles' };
                 for (const rec of sliced) {
                     const idx = this._itemEls.length;
                     const itemEl = this._dropdownInner.createDiv();

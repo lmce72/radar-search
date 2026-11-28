@@ -114,6 +114,13 @@ export class CollectionDraft {
       const index=this.rows.findIndex(row=>(row.original as Record<string, unknown> | null)?.id===settings.activeEngineId);
       changes.activeEngineId=index<0?null:(value as Array<Record<string, unknown>>)[index].id as string;
     }
+    if(this.key==='engines'&&settings.activeEngineIds!==null){
+      changes.activeEngineIds=settings.activeEngineIds.flatMap(id=>{
+        const index=this.rows.findIndex(row=>(row.original as Record<string,unknown>|null)?.id===id);
+        return index<0?[]:[(value as Array<Record<string,unknown>>)[index].id as string];
+      });
+      changes.activeEngineId=changes.activeEngineIds.length===1?changes.activeEngineIds[0]:null;
+    }
     return changes;
   }
 }

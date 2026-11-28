@@ -1,11 +1,10 @@
 
-import {Component} from 'obsidian';
+import {Component,Setting} from 'obsidian';
 import type {SearchBarCtor,SearchBarHost} from './search-bar-host.ts';
 import type {WebSource} from '../types.ts';
 import {positionFloatingElement} from './floating-geometry.ts';
 import {clearTimer} from '../shared/timers.ts';
 import {applyEngineFavicon} from '../shared/engine-icon.ts';
-import {AiSearchModal} from './ai-search-modal.ts';
 import {AI_PROVIDERS} from '../search/ai-search.ts';
 
 // Tokenize only outside quoted/escaped text; literal operator names remain literal.
@@ -42,10 +41,11 @@ function saveSources(bar:SearchBarHost,change:(sources:WebSource[])=>WebSource[]
     sourceWrites.set(bar.plugin,task);return task;
 }
 
-/** Active web engine (configured or first enabled). / 当前或首个启用的搜索引擎。 */
-export function activeWebEngine(bar:{_activeEngineId:string|null;cfg:{engines?:Array<{id:string;enabled:boolean;url?:unknown}>}}):{id:string;enabled:boolean;url?:unknown}|null {
+/** Only a single selected engine has a specific icon. / 仅单个选中引擎使用专属图标。 */
+export function activeWebEngine(bar:{_activeEngineIds:string[]|null;cfg:{engines?:Array<{id:string;enabled:boolean;url?:unknown}>}}):{id:string;enabled:boolean;url?:unknown}|null {
   const enabled=(bar.cfg.engines||[]).filter(engine=>engine.enabled);
-  return (bar._activeEngineId?enabled.find(engine=>engine.id===bar._activeEngineId):null)||enabled[0]||null;
+  const selected=enabled.filter(engine=>bar._activeEngineIds===null||bar._activeEngineIds.includes(engine.id));
+  return selected.length===1?selected[0]:null;
 }
 
 // One cohesive behavior; shared state belongs to SearchBarComponent.
@@ -57,6 +57,78 @@ _activateWebCategory():void {
             this._resultCategory='web';this._preferredResultCategory='web';this._resultCategoryChosen=true;
             if(this._resultKind==='results'&&this._lastGroups)this._renderDropdown(this._lastGroups);
             else if(this._barLeft)this._renderResultCategories();
+        }
+_aiConfigured():boolean {
+            const settings=this.plugin.settings;
+            return settings.aiProvider==='jina'||!!settings.aiApiKey.trim()||(settings.aiProvider==='custom'&&!!settings.aiEndpoint.trim());
+        }
+_buildAiOptionsSection(container: HTMLElement): void {
+            const aiRow=container.createDiv({cls:'primecore-ai-section'});
+            const aiHead=aiRow.createDiv({cls:'primecore-ai-head'});
+            const aiBtn=aiHead.createEl('button',{cls:'primecore-ai-search-btn',attr:{type:'button'}});
+            const aiIcon=aiBtn.createSpan({cls:'primecore-engine-icon',attr:{'aria-hidden':'true'}});
+            this._setIcon(aiIcon,'sparkles',14);
+            aiBtn.createSpan({cls:'primecore-ai-search-label'});
+            const aiSettings=aiHead.createEl('button',{cls:'primecore-ai-settings',attr:{type:'button','aria-label':'打开 AI 搜索设置','title':'打开 AI 搜索设置'}});
+            this._setIcon(aiSettings,'settings-2',14);
+            this._listen(aiSettings,'click',event=>{event.stopPropagation();this.plugin.openSettings();});
+            this._listen(aiBtn,'click',event=>{
+                event.stopPropagation();
+                if(!this._aiConfigured()){this.plugin.openSettings();return;}
+                // The shared search field is the question input. / 继续使用同一个搜索框提问。
+                this._closePanel({restoreDropdown:false});this._focusInput(true);
+            });
+            aiRow.createDiv({cls:'setting-item-description',attr:{'data-ai-provider-line':'true'}});
+            aiRow.createDiv({cls:'setting-item-description',attr:{'data-ai-hint':'true'}});
+            const status=aiRow.createDiv({cls:'setting-item-description',attr:{role:'status'}});
+            const setting=new Setting(aiRow).setName('触发方式').setDesc('自动等待输入停顿；手动仅在点击 AI 搜索键或按回车时请求。');
+            setting.addDropdown(control=>{
+                control.addOptions({auto:'自动搜索',manual:'手动搜索'});
+                control.selectEl.setAttribute('aria-label','AI 搜索触发方式');
+                control.selectEl.setAttribute('data-ai-trigger','true');
+                let saving=false;
+                control.onChange(value=>{
+                    if(saving||this._disposed||!control.selectEl.isConnected)return;
+                    const next=value==='manual'?'manual':'auto';saving=true;control.setDisabled(true);status.setText('');
+                    void this.plugin.updateSetting('aiSearchTrigger',next,false).then(()=>{
+                        if(this._disposed)return;
+                        this.cfg.aiSearchTrigger=next;
+                        // Keep every open search bar on the same trigger. / 同步其它搜索栏。
+                        for(const {component} of this.plugin.components.values()){
+                            component.cfg.aiSearchTrigger=next;
+                            if(!component._disposed)component._syncSearchAction();
+                        }
+                        const query=this._input.value.trim();
+                        // Switching to manual keeps an answer or in-flight request; switching to
+                        // auto starts a fresh delay. / 切到手动保留结果与在途请求；切到自动重新计时。
+                        if(query&&this._isAiSearch()){
+                            if(next==='auto')this._aiResults?.setQuery(query);
+                            else this._aiResults?.pause();
+                        }
+                        this._syncAiOptionsSection();
+                    }).catch(error=>{
+                        if(!this._disposed){
+                            this.cfg.aiSearchTrigger=this.plugin.settings.aiSearchTrigger;this._syncAiOptionsSection();
+                            if(control.selectEl.isConnected)control.setValue(this.cfg.aiSearchTrigger);
+                            if(status.isConnected)status.setText('未能保存触发方式，请重试。');
+                        }
+                        this._log('error','AI 搜索触发方式未能更新',error);
+                    }).finally(()=>{saving=false;if(!this._disposed&&control.selectEl.isConnected)control.setDisabled(false);});
+                });
+            });
+            this._syncAiOptionsSection();
+        }
+_syncAiOptionsSection():void {
+            const section=this._panelAiSection;if(!section)return;
+            const settings=this.plugin.settings;
+            const provider=AI_PROVIDERS[settings.aiProvider];
+            const key=settings.aiApiKey.trim();
+            section.querySelector<HTMLElement>('[data-ai-provider-line]')?.setText(`当前平台：${provider.label}${key?' · 已配置 API Key':' · 未配置 API Key'}`);
+            section.querySelector<HTMLElement>('.primecore-ai-search-label')?.setText(this._aiConfigured()?'输入问题开始搜索':'配置 AI API Key');
+            const hint=section.querySelector<HTMLElement>('[data-ai-hint]');
+            hint?.setText(this.cfg.aiSearchTrigger==='manual'?'输入问题后，点击 AI 搜索键或按回车开始请求。':'输入问题后，停止输入约 3.5 秒自动请求。');
+            const select=section.querySelector<HTMLSelectElement>('[data-ai-trigger]');
+            if(select&&!select.disabled)select.value=this.cfg.aiSearchTrigger==='manual'?'manual':'auto';
         }
 _buildWebOptionsSection(container: HTMLElement): void {
             const _mkGrid = (parent: HTMLElement) => {
@@ -90,27 +162,25 @@ _buildWebOptionsSection(container: HTMLElement): void {
 
             // ── AI search preview: top of the web section so it stays visible ──
             // AI 搜索预览：放在 Web 区顶部，无需滚动即可看到。
-            this._mkSectionLabel(container, "AI 搜索 · preview");
+            this._mkSectionLabel(container, "AI 搜索");
             const aiRow=container.createDiv({cls:'primecore-ai-section'});
             const providerKey=this.plugin.settings.aiProvider;
             const provider=AI_PROVIDERS[providerKey];
             const key=this.plugin.settings.aiApiKey.trim();
-            const configured=providerKey==='jina'||!!key||(providerKey==='custom'&&!!this.plugin.settings.aiEndpoint.trim());
             const aiHead=aiRow.createDiv({cls:'primecore-ai-head'});
             const aiBtn=aiHead.createEl('button',{cls:'primecore-ai-search-btn',attr:{type:'button'}});
             const aiIcon=aiBtn.createSpan({cls:'primecore-engine-icon',attr:{'aria-hidden':'true'}});
             this._setIcon(aiIcon,'sparkles',14);
-            aiBtn.createSpan({cls:'primecore-ai-search-label',text:configured?`向 ${provider.label} 提问`:'配置 AI API Key'});
+            aiBtn.createSpan({cls:'primecore-ai-search-label',text:'AI 搜索'});
             const aiSettings=aiHead.createEl('button',{cls:'primecore-ai-settings',attr:{type:'button','aria-label':'打开 AI 搜索设置','title':'打开 AI 搜索设置'}});
             this._setIcon(aiSettings,'settings-2',14);
             this._listen(aiSettings,'click',event=>{event.stopPropagation();this.plugin.openSettings();});
             this._listen(aiBtn,'click',event=>{
                 event.stopPropagation();
-                if(!configured){this.plugin.openSettings();return;}
-                new AiSearchModal(this.plugin,this._input.value.trim()).open();
+                this._selectMode('ai');
             });
             aiRow.createDiv({cls:'setting-item-description',text:`当前平台：${provider.label}${key?' · 已配置 API Key':' · 未配置 API Key'}`});
-            aiRow.createDiv({cls:'setting-item-description',text:'Tavily / Exa / Jina 提供免费额度；Brave、Serper、Perplexity 可通过自定义接入。点击提问会打开可编辑问题与回答的窗口。'});
+            aiRow.createDiv({cls:'setting-item-description',text:'在当前搜索框的 AI 类别中显示回答与来源；停止输入约 3.5 秒后自动请求。'});
 
             // ── Section 0：搜索引擎选择器（需求3）──────────────────────────
             this._mkSectionLabel(container, "搜索引擎");
@@ -141,17 +211,22 @@ _buildWebOptionsSection(container: HTMLElement): void {
                 const _toggleEngine = () => {
                     if(this._disposed||!chip.isConnected)return;
                     const version=(engineVersions.get(this)||0)+1;engineVersions.set(this,version);
-                        const isNowActive = this._activeEngineId === eng.id;
-                        this._activeEngineId = isNowActive ? null : eng.id;
+                        const current=this._activeEngineIds===null?enabledEngines.map(engine=>engine.id):[...this._activeEngineIds];
+                        const next=current.includes(eng.id)?current.filter(id=>id!==eng.id):[...current,eng.id];
+                        this._activeEngineIds=next;
+                        this._activeEngineId=next.length===1?next[0]:null;
                         this._refreshEngineChips();
-                        const next=this._activeEngineId;
-                        void this.plugin.updateSetting('activeEngineId',next,false).then(()=>{
+                        void this.plugin.updateSettings({activeEngineIds:next,activeEngineId:this._activeEngineId},false).then(()=>{
                             if(version!==engineVersions.get(this)||this._disposed)return;
-                            this.cfg.activeEngineId=next;
+                            this.cfg.activeEngineIds=[...next];this.cfg.activeEngineId=this._activeEngineId;
                             const query=this._input.value.trim();
                             if(query&&(this._mode==='web'||this._mode==='global'&&this._resultCategory==='web'))void this._doSearch(query,true);
                         }).catch(error=>{
-                            if(version===engineVersions.get(this)&&!this._disposed)this._activeEngineId=this.plugin.settings.activeEngineId;
+                            if(version===engineVersions.get(this)&&!this._disposed){
+                                const saved=this.plugin.settings.activeEngineIds;
+                                this._activeEngineIds=saved===null?null:[...saved];this._activeEngineId=this.plugin.settings.activeEngineId;
+                                this.cfg.activeEngineIds=saved===null?null:[...saved];this.cfg.activeEngineId=this._activeEngineId;
+                            }
                             this._log('error','引擎切换失败',error);
                         }).finally(()=>{if(!this._disposed)this._refreshEngineChips();});
                 };
@@ -160,10 +235,10 @@ _buildWebOptionsSection(container: HTMLElement): void {
                 this._listen(chip, "touchend", engineChipHandler.onTouchEnd);
                 this._listen(chip, "click", _toggleEngine);
                 this._listen(chip, "mouseenter", () => {
-                    if (this._activeEngineId !== eng.id) chip.setCssStyles({background: "color-mix(in srgb, var(--primecore-accent) 8%, transparent)"});
+                    if (this._activeEngineIds!==null&&!this._activeEngineIds.includes(eng.id)) chip.setCssStyles({background: "color-mix(in srgb, var(--primecore-accent) 8%, transparent)"});
                 });
                 this._listen(chip, "mouseleave", () => {
-                    if (this._activeEngineId !== eng.id) chip.setCssStyles({background: "transparent"});
+                    if (this._activeEngineIds!==null&&!this._activeEngineIds.includes(eng.id)) chip.setCssStyles({background: "transparent"});
                 });
             });
             this._refreshEngineChips();
@@ -279,23 +354,15 @@ _buildWebOptionsSection(container: HTMLElement): void {
 
 _refreshEngineChips() {
             this._engineChipEls.forEach((chip, id) => {
-                const isActive = this._activeEngineId === id;
+                const isActive = this._activeEngineIds===null||this._activeEngineIds.includes(id);
                 chip.setAttribute('aria-pressed',String(isActive));
                 chip.setCssStyles({background: isActive ? "color-mix(in srgb, var(--primecore-accent) 15%, transparent)" : "transparent"});
                 chip.setCssStyles({color: isActive ? "var(--primecore-accent)"        : "var(--text-muted)"});
                 chip.setCssStyles({borderColor: isActive ? "color-mix(in srgb, var(--primecore-accent) 70%, transparent)"  : "color-mix(in srgb, var(--primecore-accent) 35%, transparent)"});
             });
-            if(this._mode==='web'&&this._contentToggleLabelEl)this._contentToggleLabelEl.setText(this.cfg.engines.find(engine=>engine.id===this._activeEngineId)?.name||'搜索选项');
+            if(this._mode==='web'&&this._contentToggleLabelEl)this._contentToggleLabelEl.setText(this.cfg.engines.find(engine=>engine.id===this._activeWebEngine()?.id)?.name||'搜索选项');
             this._applyOptionsIcon();
             if(this._barLeft)this._renderResultCategories();
-            if(this._mode==='web'){
-                const iconWrap=this._scopeBtn?.querySelector('span');
-                const engine=this._activeWebEngine();
-                if(iconWrap){
-                    if(engine)applyEngineFavicon(iconWrap,engine,16,()=>this._setIcon(iconWrap,'globe',16));
-                    else this._setIcon(iconWrap,'globe',16);
-                }
-            }
         }
 
 _toggleSourceEditMode() {

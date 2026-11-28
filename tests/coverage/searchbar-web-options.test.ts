@@ -48,16 +48,18 @@ test('source editor keeps draft and error visible after failed save and does not
  }finally{await f.cleanup();}
 });
 
-test('engine controls filter enabled engines, refresh current results and restore saved selection on failure',async()=>{
- const f=await searchbarFixture({engines:[{id:'a',name:'Engine A',url:'https://a.test/?q={q}',suggest:'',enabled:true},{id:'b',name:'Engine B',url:'https://b.test/?q={q}',suggest:'',enabled:true},{id:'hidden',name:'Hidden',url:'https://hidden.test/?q={q}',suggest:'',enabled:false}]});try{
+test('engine controls toggle independent selections, refresh current results and roll back failures',async()=>{
+ const f=await searchbarFixture({activeEngineIds:[],engines:[{id:'a',name:'Engine A',url:'https://a.test/?q={q}',suggest:'',enabled:true},{id:'b',name:'Engine B',url:'https://b.test/?q={q}',suggest:'',enabled:true},{id:'hidden',name:'Hidden',url:'https://hidden.test/?q={q}',suggest:'',enabled:false}]});try{
   f.bar._selectMode('web',false);const searches:string[]=[];f.bar._doSearch=async q=>{searches.push(q);};f.bar._input.value='needle';
   const parent=f.env.document.body.createDiv();f.bar._buildWebOptionsSection(parent);
   expect(f.bar._engineChipEls.size).toBe(2);const a=f.bar._engineChipEls.get('a')!,b=f.bar._engineChipEls.get('b')!;
   a.dispatchEvent(new f.env.window.MouseEvent('mouseenter'));a.dispatchEvent(new f.env.window.MouseEvent('mouseleave'));a.click();await settle();
   expect(f.bar._activeEngineId).toBe('a');expect(f.plugin.settings.activeEngineId).toBe('a');expect(a.getAttribute('aria-pressed')).toBe('true');
   expect(f.bar._contentToggleLabelEl.textContent).toBe('Engine A');expect(searches).toEqual(['needle']);
-  f.plugin.updateSetting=async()=>{throw Error('write rejected');};b.click();await settle();
-  expect(f.bar._activeEngineId).toBe('a');expect(b.getAttribute('aria-pressed')).toBe('false');expect(f.bar._contentToggleLabelEl.textContent).toBe('Engine A');
+  b.click();await settle();expect(f.bar._activeEngineIds).toEqual(['a','b']);expect(f.plugin.settings.activeEngineIds).toEqual(['a','b']);expect(a.getAttribute('aria-pressed')).toBe('true');expect(b.getAttribute('aria-pressed')).toBe('true');expect(f.bar._activeWebEngine()).toBeNull();
+  a.click();await settle();expect(f.bar._activeEngineIds).toEqual(['b']);expect(f.bar._activeWebEngine()?.id).toBe('b');
+  f.plugin.updateSettings=async()=>{throw Error('write rejected');};b.click();await settle();
+  expect(f.bar._activeEngineIds).toEqual(['b']);expect(f.bar._activeEngineId).toBe('b');expect(b.getAttribute('aria-pressed')).toBe('true');expect(f.bar._contentToggleLabelEl.textContent).toBe('Engine B');
  }finally{await f.cleanup();}
 });
 
@@ -145,14 +147,14 @@ test('source edits reject a deleted target, and pending save completion cannot r
  }finally{await f.cleanup();}
 });
 
-test('rebuilt engine controls keep newer selection when an older panel write fails',async()=>{
- const f=await searchbarFixture({engines:[{id:'a',name:'A',url:'https://a.test/{q}',suggest:'',enabled:true},{id:'b',name:'B',url:'https://b.test/{q}',suggest:'',enabled:true}]});try{
+test('rebuilt engine controls keep newer selections when an older panel write fails',async()=>{
+ const f=await searchbarFixture({activeEngineIds:[],engines:[{id:'a',name:'A',url:'https://a.test/{q}',suggest:'',enabled:true},{id:'b',name:'B',url:'https://b.test/{q}',suggest:'',enabled:true}]});try{
   f.bar._selectMode('web',false);const parent=f.env.document.body.createDiv();f.bar._buildWebOptionsSection(parent);
-  const pending:Array<{resolve:()=>void;reject:(error:Error)=>void}>=[],save=f.plugin.updateSetting.bind(f.plugin);
-  f.plugin.updateSetting=async(...args)=>{await new Promise<void>((resolve,reject)=>pending.push({resolve,reject}));await save(...args);};
+  const pending:Array<{resolve:()=>void;reject:(error:Error)=>void}>=[],save=f.plugin.updateSettings.bind(f.plugin);
+  f.plugin.updateSettings=async(...args)=>{await new Promise<void>((resolve,reject)=>pending.push({resolve,reject}));await save(...args);};
   f.bar._engineChipEls.get('a')!.click();parent.empty();f.bar._buildWebOptionsSection(parent);f.bar._engineChipEls.get('b')!.click();
-  pending[0].reject(Error('old panel save failed'));await settle();expect(f.bar._activeEngineId).toBe('b');expect(f.bar._engineChipEls.get('b')!.getAttribute('aria-pressed')).toBe('true');
-  pending[1].resolve();await settle();expect(f.plugin.settings.activeEngineId).toBe('b');expect(f.bar._activeEngineId).toBe('b');
+  pending[0].reject(Error('old panel save failed'));await settle();expect(f.bar._activeEngineIds).toEqual(['a','b']);expect(f.bar._engineChipEls.get('b')!.getAttribute('aria-pressed')).toBe('true');
+  pending[1].resolve();await settle();expect(f.plugin.settings.activeEngineIds).toEqual(['a','b']);expect(f.bar._activeEngineId).toBeNull();
  }finally{await f.cleanup();}
 });
 
@@ -167,4 +169,25 @@ test('an abandoned source save syncs data without disconnecting a newer editor d
   f.bar._positionSourceEditor();expect(second.querySelector('input')!.value).toBe('Draft B');expect(second.isConnected).toBe(true);
   await Bun.sleep(25);expect(second.isConnected).toBe(true);f.bar._closeSourceEditor();await Bun.sleep(25);expect(row.textContent).toContain('Saved A');
  }finally{await f.cleanup();}
+});
+
+test('all-engine defaults can be narrowed, cleared and reselected without replacing the mode icon',async()=>{
+ const f=await searchbarFixture({activeEngineIds:null,engines:[{id:'a',name:'A',url:'https://a.test/{q}',suggest:'',enabled:true},{id:'b',name:'B',url:'https://b.test/{q}',suggest:'',enabled:true}]});try{
+  const parent=f.env.document.body.createDiv();f.bar._buildWebOptionsSection(parent);const icon=f.bar._scopeBtn.querySelector('span')!.innerHTML;
+  expect([...f.bar._engineChipEls.values()].every(chip=>chip.getAttribute('aria-pressed')==='true')).toBe(true);expect(f.bar._activeWebEngine()).toBeNull();
+  f.bar._engineChipEls.get('a')!.click();await settle();expect(f.bar._activeEngineIds).toEqual(['b']);expect(f.bar._activeWebEngine()?.id).toBe('b');
+  f.bar._engineChipEls.get('b')!.click();await settle();expect(f.bar._activeEngineIds).toEqual([]);expect(f.bar._resolveWebEngines()).toEqual([]);expect(f.bar._activeWebEngine()).toBeNull();
+  f.bar._engineChipEls.get('a')!.click();await settle();expect(f.bar._activeEngineIds).toEqual(['a']);expect(f.bar._scopeBtn.querySelector('span')!.innerHTML).toBe(icon);
+ }finally{await f.cleanup();}
+});
+
+test('AI entry uses the same search field whether configured or not, with a separate settings action',async()=>{
+ for(const aiApiKey of ['', 'test-key']){
+  const f=await searchbarFixture({aiApiKey});try{
+   const parent=f.env.document.body.createDiv();f.bar._buildWebOptionsSection(parent);const modes:string[]=[];let settings=0;
+   f.bar._selectMode=mode=>{modes.push(mode);};f.plugin.openSettings=()=>settings++;
+   parent.querySelector<HTMLButtonElement>('.primecore-ai-search-btn')!.click();expect(modes).toEqual(['ai']);expect(settings).toBe(0);
+   expect(f.env.document.querySelector('.primecore-ai-modal')).toBeNull();parent.querySelector<HTMLButtonElement>('.primecore-ai-settings')!.click();expect(settings).toBe(1);
+  }finally{await f.cleanup();}
+ }
 });

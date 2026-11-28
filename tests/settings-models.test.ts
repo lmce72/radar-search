@@ -39,7 +39,7 @@ test('consolidated settings keep every current field reachable exactly once',()=
   expect(main.filter(key=>VAULT_OPTION_KEYS.includes(key))).toHaveLength(0);
   const all=main.filter(key=>key!=='vaultOptions').concat(VAULT_OPTION_KEYS);
   expect(new Set(all).size).toBe(all.length);
-  expect([...all].sort()).toEqual(Object.keys(DEFAULT_SETTINGS).filter(key=>!['searchWikiLinks','searchMdLinks','sourceOrder','recentTypeFilter'].includes(key)).sort());
+  expect([...all].sort()).toEqual(Object.keys(DEFAULT_SETTINGS).filter(key=>!['searchWikiLinks','searchMdLinks','sourceOrder','recentTypeFilter','activeEngineId'].includes(key)).sort());
 });
 test('batch validates every field before mutating and persists related values together',async()=>{
   const saved=[];const store=new SettingsStore({loadData:async()=>null,saveData:async value=>saved.push(value),report:()=>{}});store.settings=structuredClone(DEFAULT_SETTINGS);

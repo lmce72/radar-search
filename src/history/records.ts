@@ -33,7 +33,7 @@ export function parseHistoryTarget(value:unknown):HistoryTarget|undefined {
 /** Accept legacy query-only records without inventing missing targets. / 兼容旧查询历史，不臆造缺失目标。 */
 export function parseHistoryRecords(value:unknown):SearchHistoryRecord[] {
   if(!Array.isArray(value))throw new Error('历史文件必须是数组');
-  return value.filter((item):item is Record<string,unknown>=>object(item)&&typeof item.q==='string'&&['vault','global','web'].includes(typeof item.mode==='string'?item.mode:'')&&typeof item.ts==='number'&&Number.isFinite(item.ts))
+  return value.filter((item):item is Record<string,unknown>=>object(item)&&typeof item.q==='string'&&['vault','global','web','ai'].includes(typeof item.mode==='string'?item.mode:'')&&typeof item.ts==='number'&&Number.isFinite(item.ts))
     .map(item=>({q:item.q as string,mode:item.mode as SearchHistoryRecord['mode'],ts:item.ts as number,
       ...(typeof item.file==='string'?{file:item.file}:{}),...(typeof item.date==='string'?{date:item.date}:{}),target:parseHistoryTarget(item.target)}));
 }

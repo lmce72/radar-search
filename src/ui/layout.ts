@@ -208,7 +208,7 @@ _isPanelVisible() {
         }
 
 _isVaultStale(ver: number): boolean {
-            return this._disposed || ver !== this._vaultSearchVer || this._mode === "web";
+            return this._disposed || ver !== this._vaultSearchVer || this._mode === "web" || this._mode==='ai'||this._isAiSearch();
         }
 
 _isWebStale(ver: number): boolean {
@@ -217,7 +217,7 @@ _isWebStale(ver: number): boolean {
 
 _modeConfig(): Record<import("../types.ts").SearchMode, {icon: string; placeholder: string}> {
             // unified 模式：统一字段 > 默认；custom 模式：per-mode 字段 > 默认
-            const ph = (mode: "global" | "vault" | "web", def: string) => {
+            const ph = (mode: import('../types.ts').SearchMode, def: string) => {
                 if (this.cfg.placeholderType === "custom") {
                     const value=this.cfg[("placeholder_" + mode) as keyof typeof this.cfg];
                     return typeof value === "string" ? value : def;
@@ -227,7 +227,8 @@ _modeConfig(): Record<import("../types.ts").SearchMode, {icon: string; placehold
             return {
                 global: { icon: "compass", placeholder: ph("global", "全局搜索...") },
                 vault:  { icon: "vault",   placeholder: ph("vault",  "Vault 内搜索...") },
-                web:    { icon: "globe",   placeholder: ph("web",    "Search for instance.") }
+                web:    { icon: "globe",   placeholder: ph("web",    "Search for instance.") },
+                ai:     { icon:'sparkles',placeholder:ph('ai','向 AI 提问…') }
             };
         }
 
@@ -281,7 +282,7 @@ _buildShell() {
             const scopeIconEl = this._scopeBtn.createSpan();
             scopeIconEl.setCssStyles({ display: "inline-flex", alignItems: "center" });
             // 用当前模式对应图标（初始为 global → compass）
-            this._setIcon(scopeIconEl, this._modeConfig()[this._mode].icon, PILL_ICON_SIZE);
+            this._setIcon(scopeIconEl, 'compass', PILL_ICON_SIZE);
             this._pill.appendChild(this._scopeBtn);
 
             // 输入行收缩到剩余宽度，让手机上图标与输入框保持单行。

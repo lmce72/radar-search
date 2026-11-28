@@ -18,6 +18,7 @@ export const SHORTCUT_ACTIONS=[
  {id:'mode.vault',label:'切换到库内搜索',group:'搜索',reverse:''},
  {id:'mode.global',label:'切换到全局搜索',group:'搜索',reverse:''},
  {id:'mode.web',label:'切换到互联网搜索',group:'搜索',reverse:''},
+ {id:'mode.ai',label:'切换到 AI 搜索',group:'搜索',reverse:''},
  {id:'records.history',label:'显示搜索历史',group:'记录',reverse:'records.recent'},
  {id:'records.recent',label:'显示最近打开',group:'记录',reverse:'records.history'},
  {id:'search.execute',label:'执行当前搜索',group:'搜索',reverse:''},

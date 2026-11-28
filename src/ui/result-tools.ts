@@ -17,7 +17,7 @@ export const withResultTools = <T extends SearchBarCtor>(Base: T) => class exten
     this.register(()=>{this._toolListEditor?.dispose();});
   }
   _syncResultTools(history=false) {
-    this._resultToolsEl.setCssStyles({display: history||this._mode==='web'?'none':'flex'});
+    this._resultToolsEl.setCssStyles({display: history||this._mode==='web'||this._isAiSearch()?'none':'flex'});
     this._filterButton.buttonEl.toggleClass('is-active',!!this._temporaryFilter||!!this._quickExcludedPaths.length);
     this._filterButton.buttonEl.setAttribute('aria-pressed',String(!!this._temporaryFilter||!!this._quickExcludedPaths.length));
     this._sortButton.buttonEl.title=SORT_OPTIONS[this._vaultSortMode]||'相关度';

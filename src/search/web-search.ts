@@ -1,6 +1,6 @@
 import * as Obsidian from 'obsidian';
 import type {SearchBarCtor} from '../ui/search-bar-host.ts';
-import type {SearchEngine, SearchGroup} from '../types.ts';
+import type {SearchEngine, SearchGroup,SearchItem} from '../types.ts';
 import {completeWebSyntax} from './web-syntax.ts';
 
 /** Expand every query slot with a literal, encoded value. / 全部查询占位符统一编码替换。 */
@@ -16,8 +16,8 @@ export function normalizeSuggestions(value:unknown):string[] {
 export const withWebSearch = <T extends SearchBarCtor>(Base: T) => class extends Base {
 _resolveWebEngines(): SearchEngine[] {
             const allEnabled = (this.cfg.engines || []).filter(e => e.enabled);
-            return this._activeEngineId
-                ? allEnabled.filter(e => e.id === this._activeEngineId)
+            return this._activeEngineIds!==null
+                ? allEnabled.filter(e => this._activeEngineIds.includes(e.id))
                 : allEnabled;
         }
 
@@ -25,8 +25,12 @@ _buildWebGroups(q: string, engines: SearchEngine[], isStale: () => boolean, onGr
             let _requestUrl: typeof Obsidian.requestUrl | undefined;
             try { _requestUrl = Obsidian.requestUrl; } catch { /* unavailable in test hosts */ }
 
-            // 按引擎顺序预占槽位（null = 尚未返回），保证渲染顺序稳定
-            const slots: Array<SearchGroup | null> = new Array<SearchGroup | null>(engines.length).fill(null);
+            // Direct search stays available while suggestions load and after they arrive.
+            // 建议等待期间及返回后始终保留原查询的直搜入口。
+            const directItems=engines.map((engine):SearchItem=>({label:`在${engine.name}搜索引擎去搜「${q}」`,action:()=>{
+                const url=webSearchUrl(engine.url,q);this._recordHistory(engine.name,q,{kind:'url',url});this._openUrl(url);
+            }}));
+            const slots:SearchGroup[]=engines.map((engine,index)=>({title:engine.name,items:[directItems[index]]}));
 
             const _flush = () => {
                 if (isStale()) return;
@@ -40,21 +44,7 @@ _buildWebGroups(q: string, engines: SearchEngine[], isStale: () => boolean, onGr
             _flush();
 
             engines.forEach((eng, i) => {
-                // 保留引擎目标，历史可直接重开。 / Persist the engine URL for direct history navigation.
-                const directAction = () => {
-                    this._recordHistory(eng.name,q,{kind:'url',url:webSearchUrl(eng.url,q)});
-                    this._openUrl(webSearchUrl(eng.url,q));
-                };
-                const fallback = () => {
-                    if (isStale()) return;
-                    slots[i] = {
-                        title: eng.name,
-                        items: [{ label: `在 ${eng.name} 中搜索 "${q}"`, action: directAction }]
-                    };
-                    _flush();
-                };
-
-                if (!eng.suggest || !_requestUrl) { fallback(); return; }
+                if (!eng.suggest || !_requestUrl) return;
 
                 const suggestUrl = webSearchUrl(eng.suggest,q);
                 _requestUrl({ url: suggestUrl, method: "GET" })
@@ -70,10 +60,10 @@ _buildWebGroups(q: string, engines: SearchEngine[], isStale: () => boolean, onGr
                             if (Array.isArray(data) && Array.isArray(data[1])) rawSuggestions = data[1].slice(0, 6);
                         }
                         const suggestions=normalizeSuggestions(rawSuggestions);
+                        if(!suggestions.length)return;
                         slots[i] = {
                             title: eng.name,
-                            items: suggestions.length > 0
-                                ? suggestions.map(s => ({
+                            items: [...suggestions.map(s => ({
                                     label: s,
                                     action: () => {
                                         this._input.value = s;
@@ -81,14 +71,12 @@ _buildWebGroups(q: string, engines: SearchEngine[], isStale: () => boolean, onGr
                                         this._recordHistory(eng.name,s,{kind:'url',url:webSearchUrl(eng.url,s)});
                                         this._openUrl(webSearchUrl(eng.url,s));
                                     }
-                                  }))
-                                : [{ label: `在 ${eng.name} 中搜索 "${q}"`, action: directAction }]
+                                  })),directItems[i]]
                         };
                         _flush();
                     })
                     .catch(err => {
                         this._log("warn", `[SearchBar] ${eng.name} suggest 请求失败:`, err);
-                        fallback();
                     });
             });
         }

@@ -1,5 +1,5 @@
 import type {MarkdownElementKind} from './search/markdown-elements.ts';
-export type SearchMode = 'vault' | 'global' | 'web';
+export type SearchMode = 'vault' | 'global' | 'web' | 'ai';
 export type MarkdownResultMode = 'documents' | 'elements';
 export interface AttachmentFileType {extension:string;selected:boolean}
 export type SortMode = 'relevance' | 'mtime-desc' | 'mtime-asc' | 'ctime-desc' | 'ctime-asc' | 'alpha-asc' | 'alpha-desc';
@@ -9,7 +9,7 @@ export interface SearchPreset {name:string;mode:'白名单'|'黑名单';excludeF
 export interface IndexSettings {enabled:boolean;content:boolean;bigrams:boolean;debug:boolean}
 export interface SearchSettings {
   excludePaths:string[];defaultMode:SearchMode;placeholderType:'unified'|'custom';placeholder:string;
-  placeholder_global:string;placeholder_vault:string;placeholder_web:string;
+  placeholder_global:string;placeholder_vault:string;placeholder_web:string;placeholder_ai:string;
   browserTarget:'external'|'internal'|'internal-window';historyRetentionMode:'forever'|'custom'|'disabled';historyRetentionDays:number;
   recentFilesEnabled:boolean;recentFilesDays:number;recentFilesLimit:number;newTabSearch:boolean;
   /** Which record view opens when the search bar is idle. / 空闲时默认显示哪种记录视图。 */
@@ -25,8 +25,8 @@ export interface SearchSettings {
   vaultContentSearch:boolean;vaultContentSearchMaxResults:number;searchWikiLinks:boolean;searchMdLinks:boolean;
   searchBookmarks:boolean;searchTags:boolean;searchCommands:boolean;searchNonMarkdown:boolean;searchProperties:boolean;
   extendedContext:boolean;defaultExpandContent:boolean;vaultSortMode:SortMode;limitContentResults:boolean;searchPresets:SearchPreset[];defaultPreset:string;
-  activeEngineId:string|null;webSources:WebSource[];engines:SearchEngine[];
-  aiProvider:'tavily'|'exa'|'jina'|'custom';aiApiKey:string;aiEndpoint:string;aiModel:string;
+  activeEngineId:string|null;activeEngineIds:string[]|null;webSources:WebSource[];engines:SearchEngine[];
+  aiProvider:'tavily'|'exa'|'jina'|'custom';aiApiKey:string;aiEndpoint:string;aiModel:string;aiSearchTrigger:'auto'|'manual';
   searchIndex:IndexSettings;debug:boolean;
 }
 export type SettingsPatch=Partial<SearchSettings>;
@@ -68,7 +68,7 @@ export interface PersistenceHost {
   report(level:'warn'|'error'|'log',...args:unknown[]):void;
 }
 
-export type ResultCategory = 'files'|'nonMarkdown'|'markdown'|'content'|'tags'|'wikiLinks'|'mdLinks'|'bookmarks'|'properties'|'commands'|'web';
+export type ResultCategory = 'files'|'nonMarkdown'|'markdown'|'content'|'tags'|'wikiLinks'|'mdLinks'|'bookmarks'|'properties'|'commands'|'web'|'ai';
 export interface PathFilter {mode:SearchPreset['mode'];paths:string[]}
 export interface SearchSession { temporaryFileTypes?:boolean;markdownResultMode?:MarkdownResultMode;temporaryOptions?:boolean;query:string; mode:SearchMode; category:ResultCategory; settings:SearchSettings; temporaryFilter?:PathFilter;quickExcludedPaths?:string[] }
 export interface SearchMountOptions { presentation?:'floating'|'page'; session?:SearchSession; restoreKey?:string }

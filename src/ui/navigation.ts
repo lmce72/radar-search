@@ -3,8 +3,6 @@ import type {SearchBarCtor, BookmarkItem} from './search-bar-host.ts';
 import type {SearchSettings, SearchMode, SortMode} from '../types.ts';
 import type {TFile} from 'obsidian';
 import {Platform} from 'obsidian';
-import {PILL_ICON_SIZE} from '../shared/constants.ts';
-import {applyEngineFavicon} from '../shared/engine-icon.ts';
 
 // One cohesive behavior; shared state belongs to SearchBarComponent.
 export const withNavigation = <T extends SearchBarCtor>(Base: T) => class extends Base {
@@ -76,14 +74,10 @@ _flattenBookmarks(items: BookmarkItem[]): BookmarkItem[] {
 _selectMode(mode: SearchMode,runSearch=true): void {
             if(this._mode!==mode) {this._resultCategory='files';this._preferredResultCategory='files';this._resultCategoryChosen=false;}
             this._mode = mode;
+            if(mode==='ai')this._closePanel({restoreDropdown:false});
             this._syncSearchAction();
             const mcfg = this._modeConfig()[mode];
-            const iconWrap = this._scopeBtn.querySelector("span");
-            if (iconWrap) {
-                const engine=this._mode==='web'?this._activeWebEngine():null;
-                if(engine)applyEngineFavicon(iconWrap,engine,PILL_ICON_SIZE,()=>this._setIcon(iconWrap,mcfg.icon,PILL_ICON_SIZE));
-                else this._setIcon(iconWrap,mcfg.icon,PILL_ICON_SIZE);
-            }
+            this._scopeBtn.setAttribute('aria-label','搜索模式：'+({vault:'库内搜索',global:'全局搜索',web:'互联网搜索',ai:'AI 搜索'}[mode]));
             this._input.placeholder = mcfg.placeholder;
             this._closeScopeMenu();
             // 面板随模式刷新（vault/web/global 显示不同内容）
@@ -94,14 +88,18 @@ _selectMode(mode: SearchMode,runSearch=true): void {
                 this._applyPanelBtnStyle(this._vaultPanelOpen);
             }
             this._hideDropdown();
+            if(!this._isAiSearch())this._clearAiResults();
             if (runSearch && this._input.value.trim()) void this._doSearch(this._input.value.trim());
+            else if(runSearch&&mode==='ai')this._showAiResults('');
             // 切模式不该在触摸设备上弹出输入法（原先无条件 focus，手机上一按模式键就弹键盘）
             if(runSearch)this._focusInput(!this._input.value.trim());
 
             // ── 需求2：Pill 按钮标签随模式更新 ─────────────────────────────
             if (!this._contentToggleLabelEl) return;
             try {
-                if (mode === "web") {
+                if(mode==='ai'){
+                    this._contentToggleLabelEl.textContent='AI 搜索设置';
+                }else if (mode === "web") {
                     const activeEng = (this.cfg.engines || []).find(e => e.id === this._activeEngineId);
                     this._contentToggleLabelEl.textContent = activeEng ? activeEng.name : "搜索选项";
                 } else {
@@ -133,6 +131,7 @@ _showDropdown() {
 _hideDropdown() {
             for(const menu of this._choiceMenus)menu?.close();
             if(this.presentation==='page'&&this._resultKind==='results'&&this._input.value.trim())return;
+            this._aiResults?.cancel();
             this._dropdown.setCssStyles({display: "none"});
             this._activeIdx = -1;
             this._itemEls = [];
@@ -262,7 +261,7 @@ _syncPageViewport() {
 
 _prepBar(kind: 'results' | 'history'): void {
             try {
-                if(kind==='history')this._attachmentFilterEditor?.el.hide();
+                if(kind==='history'){this._attachmentFilterEditor?.el.hide();this._clearAiResults();}
                 if(kind==='history') {for(const menu of this._choiceMenus)menu.close(); this._markdownFilterEl?.hide();if(this._richPreview){this.removeChild(this._richPreview);this._richPreview=null;} this._contentHitControls=[]; this._syncContentExpandButton(); }
                 const el = this._barLeft;
                 if (!el) return;

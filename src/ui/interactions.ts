@@ -29,7 +29,7 @@ _mkTrailingBtn(itemEl: HTMLElement, item: SearchItem): HTMLButtonElement {
 _refreshContentToggleStatus() {
             if(!this._contentToggleBtn)return;
             const preset=this.cfg.searchPresets.find(value=>value.name===this._selectedPreset);
-            const label=this._mode!=='web'&&preset?`搜索选项：${preset.name}`:'搜索选项';
+            const label=this._mode==='ai'?'AI 搜索设置':this._mode!=='web'&&preset?`搜索选项：${preset.name}`:'搜索选项';
             this._contentToggleBtn.setAttribute('aria-label',label);
             this._contentToggleBtn.title=label;
             this._applyOptionsIcon();
@@ -58,6 +58,8 @@ _applyOptionsIcon():void {
                 const engine=this._activeWebEngine();
                 if(engine)applyEngineFavicon(el,engine,PILL_ICON_SIZE,()=>this._setIcon(el,'globe',PILL_ICON_SIZE));
                 else this._setIcon(el,'globe',PILL_ICON_SIZE);
+            } else if(this._mode==='ai'){
+                this._setIcon(el,'sparkles',PILL_ICON_SIZE);
             } else {
                 this._setIcon(el,presetIcon,PILL_ICON_SIZE);
             }

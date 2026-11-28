@@ -23,6 +23,9 @@ _executeSearch() {
             const q = this._input.value.trim();
             if (!q) return;
             clearTimer(this._debounceTimer);this._debounceTimer=null;
+            if(this._isAiSearch()){
+                this._showAiResults(q);this._aiResults.submit();this._recordHistory();return;
+            }
             if (this._mode !== 'web') {
                 ++this._historyVer;
                 this._groupPages.clear();
@@ -30,11 +33,7 @@ _executeSearch() {
             } else {
                 this._hideDropdown();
                 // web 模式：使用选中引擎（或第一个启用引擎）直接搜索
-                const _allEnabledExec = (this.cfg.engines || []).filter(e => e.enabled);
-                const eng = this._activeEngineId
-                    ? (_allEnabledExec.find(e => e.id === this._activeEngineId) || _allEnabledExec[0])
-                    : _allEnabledExec[0];
-                if (eng) {
+                for(const eng of this._resolveWebEngines()) {
                     const url=webSearchUrl(eng.url,q);
                     this._recordHistory(eng.name,q,{kind:'url',url});this._openUrl(url);
                 }
@@ -50,6 +49,7 @@ _themeUpdate() {
                 this._input.setCssStyles({color: "var(--text-normal)"});
             }
             [this._scopeBtn, this._goBtn].forEach(btn => {
+                if(btn===this._goBtn&&btn.hasClass('primecore-ai-search-submit'))return;
                 if (btn) {
                     btn.setCssStyles({color: "var(--primecore-accent)"});
                     btn.setCssStyles({borderColor: "color-mix(in srgb, var(--primecore-accent) 40%, transparent)"});
@@ -77,6 +77,7 @@ _bindEvents() {
             const isCompositionCommit=(event:KeyboardEvent)=>event.isComposing||event.key==='Enter'&&event.timeStamp-compositionEndedAt>=0&&event.timeStamp-compositionEndedAt<50;
             this._listen(this._input, 'compositionstart', () => {
                 composing = true;
+                this._aiResults?.pause();
                 clearTimer(this._debounceTimer); this._debounceTimer = null;
                 ++this._historyVer; ++this._vaultSearchVer; ++this._webSearchVer;
             });
@@ -285,12 +286,13 @@ _bindEvents() {
             // 直接观察各层祖先，不对结果子树作全局观察。
             let _unloadTimer: import("../shared/timers.ts").TimerId | null = null;
             const _scheduleUnload = () => {
-                if (this._wrap.isConnected || _unloadTimer) return;
+                if (this._disposed||this._cleanedUp||_unloadTimer) return;
+                if(this._wrap.isConnected){observeParents();return;}
                 // Live Preview may detach and reattach the block; wait before unmounting.
                 // Live Preview 可能先摘除再挂回代码块，稍等再决定是否卸载。
                 _unloadTimer = setTimer(() => {
                     _unloadTimer = null;
-                    if (this._wrap.isConnected) return;
+                    if (this._wrap.isConnected){observeParents();return;}
                     // 标签页被隐藏时宿主可能把整个视图 DOM 暂时摘掉；块仍属于某个 Markdown 视图，
                     // 此时卸载组件会让返回后的搜索栏变成“活着但没结果”的死栏。只有块真的从宿主视图
                     // 里移除时才卸载。
@@ -302,6 +304,9 @@ _bindEvents() {
                         this._hideDropdown();
                         this._closeScopeMenu();
                         this._closePanel({restoreDropdown:false});
+                        // A hidden view can reconnect under an unobserved existing parent.
+                        // 隐藏视图可能异步挂到未观察的新父节点；仅断连保留期间检查，重连即停止。
+                        _scheduleUnload();
                         return;
                     }
                     this.unload();
@@ -404,6 +409,10 @@ _restoreAfterActivate() {
             try {
                 if (this._disposed || this._cleanedUp) return;
                 if (!this._wrap?.isConnected) return;
+                if(this._aiResults&&this._isAiSearch()){
+                    if(!this._wrap.getClientRects().length)this._aiResults.pause();
+                    else if(this._dropdown.style.display!=='none')this._aiResults.setQuery(this._input.value.trim());
+                }
                 if(!this._input?.value.trim()){this._restoreFocusedIdleView();return;}
                 if (this._resultToolView !== 'results') return;
                 if (this._dropdown?.style.display !== 'none') return;
