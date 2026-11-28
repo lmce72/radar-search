@@ -58,6 +58,7 @@ export default class RadarSearchPlugin extends Plugin {
   declare recentFiles:RecentFilesStore;
   declare newTabEntry:NewTabEntry;
   declare floatingSearch:FloatingSearch|null;
+  declare settingTab:SearchSettingTab;
   private markdownFilterQueue:Promise<MarkdownElementKind[]>=Promise.resolve<MarkdownElementKind[]>([]);
   private readonly recovering = new Set<HTMLElement>();
   private readonly mounting = new Map<HTMLElement,object>();
@@ -95,7 +96,8 @@ export default class RadarSearchPlugin extends Plugin {
         .catch(error=>this.report('error','快速切换同步失败',error))
         .finally(()=>{if(!this._stopping&&file)this.recentFiles.record(file.path);});
     });
-    this.addSettingTab(new SearchSettingTab(this.app,this));
+    this.settingTab=new SearchSettingTab(this.app,this);
+    this.addSettingTab(this.settingTab);
     // Self-healing: a dead bar (unloaded component or removed dropdown) is rebuilt on
     // activation and checked periodically. Query text is restored from the stale input.
     // 自愈：激活时和定期检查，重建失效搜索栏并恢复原查询词。
@@ -290,8 +292,8 @@ export default class RadarSearchPlugin extends Plugin {
     this.floatingSearch=new FloatingSearch(this);
     void this.floatingSearch.open();
   }
-  openSettings() {
-    try {this.floatingSearch?.close();openPluginSettings(this.app,this.manifest.id);}
+  openSettings(section?:'ai') {
+    try {this.floatingSearch?.close();openPluginSettings(this.app,this.manifest.id);if(section==='ai')this.settingTab.revealSection('AI 搜索 · Preview');}
     catch(error) {this.report('error','打开插件设置失败',error);}
   }
   async openSearchPage(session?:SearchSession) {

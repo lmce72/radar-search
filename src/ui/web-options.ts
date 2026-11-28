@@ -5,7 +5,7 @@ import type {WebSource} from '../types.ts';
 import {positionFloatingElement} from './floating-geometry.ts';
 import {clearTimer} from '../shared/timers.ts';
 import {applyEngineFavicon} from '../shared/engine-icon.ts';
-import {AI_PROVIDERS} from '../search/ai-search.ts';
+import {AI_PROVIDERS,aiSourceCandidates,aiSourceViews} from '../search/ai-search.ts';
 
 // Tokenize only outside quoted/escaped text; literal operator names remain literal.
 // 仅在引号和转义之外分词，避免修改被引用的字面操作符。
@@ -20,6 +20,7 @@ function webTokens(query:string):string[] {
 const sourceEditors=new WeakMap<object,()=>void>();
 const sourceWrites=new WeakMap<object,Promise<void>>();
 const engineVersions=new WeakMap<object,number>();
+const aiSourceVersions=new WeakMap<object,number>();
 function composingEnter(owner:Component,input:HTMLInputElement):(event:KeyboardEvent)=>boolean {
     let endedAt:number|null=null;
     owner.registerDomEvent(input,'compositionend',event=>{endedAt=event.timeStamp;});
@@ -58,27 +59,67 @@ _activateWebCategory():void {
             if(this._resultKind==='results'&&this._lastGroups)this._renderDropdown(this._lastGroups);
             else if(this._barLeft)this._renderResultCategories();
         }
-_aiConfigured():boolean {
+_aiSourceReady(source:{provider:string;apiKey:string;endpoint:string}):boolean {
+            return (source.provider==='jina'||!!source.apiKey.trim())&&(source.provider!=='custom'||!!source.endpoint.trim());
+        }
+_renderAiSourceChips():void {
+            const section=this._panelAiSection;if(!section)return;
+            const row=section.querySelector<HTMLElement>('[data-ai-sources]');if(!row)return;
+            row.empty();
             const settings=this.plugin.settings;
-            return settings.aiProvider==='jina'||!!settings.aiApiKey.trim()||(settings.aiProvider==='custom'&&!!settings.aiEndpoint.trim());
+            const sources=aiSourceCandidates(settings);
+            if(!sources.length)return;
+            const activeIds=settings.activeAiSourceIds;
+            for(const source of sources){
+                const selected=activeIds===null||activeIds.includes(source.id);
+                const chip=row.createEl('button',{cls:'primecore-engine primecore-ai-source-chip',attr:{type:'button','aria-pressed':String(selected)}});
+                chip.setCssStyles({display:'inline-flex',alignItems:'center',gap:'5px',fontSize:'12px',padding:'3px 10px',borderRadius:'100px',
+                    border:'1px solid color-mix(in srgb, var(--primecore-accent) 35%, transparent)',
+                    background:selected?'color-mix(in srgb, var(--primecore-accent) 15%, transparent)':'transparent',
+                    color:selected?'var(--primecore-accent)':'var(--text-muted)',cursor:'pointer',touchAction:'manipulation'});
+                const icon=chip.createSpan({cls:'primecore-engine-icon',attr:{'aria-hidden':'true'}});
+                this._setIcon(icon,'sparkles',13);
+                chip.createSpan({text:source.name});
+                if(!this._aiSourceReady(source))chip.setAttribute('title',`${source.name}：尚未配置 API Key`);
+                this._listen(chip,'click',event=>{event.stopPropagation();void this._toggleAiSource(source.id);});
+            }
+        }
+async _toggleAiSource(id:string):Promise<void> {
+            const settings=this.plugin.settings;
+            const all=aiSourceCandidates(settings).map(source=>source.id);
+            const current=settings.activeAiSourceIds===null?all:[...settings.activeAiSourceIds];
+            const next=current.includes(id)?current.filter(value=>value!==id):[...current,id];
+            const version=(aiSourceVersions.get(this)||0)+1;aiSourceVersions.set(this,version);
+            this._panelAiSection?.querySelectorAll<HTMLButtonElement>('[data-ai-sources] button').forEach(button=>{button.disabled=true;});
+            try {
+                await this.plugin.updateSetting('activeAiSourceIds',next,false);
+                if(version!==aiSourceVersions.get(this)||this._disposed)return;
+                this.cfg.activeAiSourceIds=[...next];
+                for(const {component} of this.plugin.components.values()){
+                    component.cfg.activeAiSourceIds=[...next];
+                }
+                this._renderAiSourceChips();this._syncAiOptionsSection();
+                const query=this._input.value.trim();
+                if(query&&this._isAiSearch())void this._doSearch(query,true);
+            } catch(error) {
+                if(version===aiSourceVersions.get(this)&&!this._disposed){
+                    this.cfg.activeAiSourceIds=this.plugin.settings.activeAiSourceIds===null?null:[...this.plugin.settings.activeAiSourceIds];
+                    this._renderAiSourceChips();this._syncAiOptionsSection();
+                }
+                this._log('error','AI 搜索源选择未能保存',error);
+            }
         }
 _buildAiOptionsSection(container: HTMLElement): void {
             const aiRow=container.createDiv({cls:'primecore-ai-section'});
-            const aiHead=aiRow.createDiv({cls:'primecore-ai-head'});
-            const aiBtn=aiHead.createEl('button',{cls:'primecore-ai-search-btn',attr:{type:'button'}});
-            const aiIcon=aiBtn.createSpan({cls:'primecore-engine-icon',attr:{'aria-hidden':'true'}});
-            this._setIcon(aiIcon,'sparkles',14);
-            aiBtn.createSpan({cls:'primecore-ai-search-label'});
-            const aiSettings=aiHead.createEl('button',{cls:'primecore-ai-settings',attr:{type:'button','aria-label':'打开 AI 搜索设置','title':'打开 AI 搜索设置'}});
-            this._setIcon(aiSettings,'settings-2',14);
-            this._listen(aiSettings,'click',event=>{event.stopPropagation();this.plugin.openSettings();});
-            this._listen(aiBtn,'click',event=>{
-                event.stopPropagation();
-                if(!this._aiConfigured()){this.plugin.openSettings();return;}
-                // The shared search field is the question input. / 继续使用同一个搜索框提问。
-                this._closePanel({restoreDropdown:false});this._focusInput(true);
-            });
             aiRow.createDiv({cls:'setting-item-description',attr:{'data-ai-provider-line':'true'}});
+            const sourceRow=aiRow.createDiv({cls:'primecore-ai-source-row'});
+            sourceRow.createDiv({cls:'primecore-ai-source-chips',attr:{'data-ai-sources':'true'}});
+            const configure=sourceRow.createEl('button',{cls:'primecore-ai-settings',attr:{type:'button','aria-label':'配置 AI 搜索源','title':'配置 AI 搜索源'}});
+            const configureIcon=configure.createSpan({cls:'primecore-ai-configure-icon',attr:{'aria-hidden':'true'}});
+            this._setIcon(configureIcon,'settings-2',14);
+            this._listen(configure,'click',event=>{
+                event.stopPropagation();this._closePanel({restoreDropdown:false});this.plugin.openSettings('ai');
+            });
             aiRow.createDiv({cls:'setting-item-description',attr:{'data-ai-hint':'true'}});
             const status=aiRow.createDiv({cls:'setting-item-description',attr:{role:'status'}});
             const setting=new Setting(aiRow).setName('触发方式').setDesc('自动等待输入停顿；手动仅在点击 AI 搜索键或按回车时请求。');
@@ -121,14 +162,20 @@ _buildAiOptionsSection(container: HTMLElement): void {
 _syncAiOptionsSection():void {
             const section=this._panelAiSection;if(!section)return;
             const settings=this.plugin.settings;
-            const provider=AI_PROVIDERS[settings.aiProvider];
-            const key=settings.aiApiKey.trim();
-            section.querySelector<HTMLElement>('[data-ai-provider-line]')?.setText(`当前平台：${provider.label}${key?' · 已配置 API Key':' · 未配置 API Key'}`);
-            section.querySelector<HTMLElement>('.primecore-ai-search-label')?.setText(this._aiConfigured()?'输入问题开始搜索':'配置 AI API Key');
+            const sources=aiSourceCandidates(settings);
+            const selected=aiSourceViews(settings);
+            const ready=selected.filter(source=>this._aiSourceReady(source)).length;
+            const providerLine=!sources.length
+                ?'尚未配置搜索源。点击右侧按钮添加平台与 API Key。'
+                :!selected.length
+                    ?'未选择搜索源。点选下方名称可多选，或用右侧按钮配置。'
+                    :`已选择 ${selected.length} 个搜索源：${selected.map(source=>source.name).join('、')}${ready?` · ${ready} 个已配置`:' · 尚未配置 API Key'}`;
+            section.querySelector<HTMLElement>('[data-ai-provider-line]')?.setText(providerLine);
             const hint=section.querySelector<HTMLElement>('[data-ai-hint]');
             hint?.setText(this.cfg.aiSearchTrigger==='manual'?'输入问题后，点击 AI 搜索键或按回车开始请求。':'输入问题后，停止输入约 3.5 秒自动请求。');
             const select=section.querySelector<HTMLSelectElement>('[data-ai-trigger]');
             if(select&&!select.disabled)select.value=this.cfg.aiSearchTrigger==='manual'?'manual':'auto';
+            this._renderAiSourceChips();
         }
 _buildWebOptionsSection(container: HTMLElement): void {
             const _mkGrid = (parent: HTMLElement) => {
@@ -174,7 +221,7 @@ _buildWebOptionsSection(container: HTMLElement): void {
             aiBtn.createSpan({cls:'primecore-ai-search-label',text:'AI 搜索'});
             const aiSettings=aiHead.createEl('button',{cls:'primecore-ai-settings',attr:{type:'button','aria-label':'打开 AI 搜索设置','title':'打开 AI 搜索设置'}});
             this._setIcon(aiSettings,'settings-2',14);
-            this._listen(aiSettings,'click',event=>{event.stopPropagation();this.plugin.openSettings();});
+            this._listen(aiSettings,'click',event=>{event.stopPropagation();this.plugin.openSettings('ai');});
             this._listen(aiBtn,'click',event=>{
                 event.stopPropagation();
                 this._selectMode('ai');

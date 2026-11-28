@@ -188,7 +188,9 @@ export const withResultPresentation = <T extends SearchBarCtor>(Base: T) => clas
     const idle=this._resultKind==='history'||!this._input.value.trim();
     el.empty();el.addClass('primecore-result-tabs');el.toggleClass('is-source-configuration',idle);
     el.setAttribute('role',idle?'group':'tablist');el.setAttribute('aria-label',idle?'搜索来源':'搜索结果分类');
-    if(idle){
+    // The caption only explains a multi-category bar; Web/AI own a single category.
+    // 说明条只用于多类别顶栏；Web/AI 只有一个类别，不显示。
+    if(idle&&this._mode!=='web'&&this._mode!=='ai'){
       // Static caption for the source/category bar; the pin marks the default first category.
       // 搜索类别所属顶栏的静态说明；第一个类别由图钉标记为默认。
       const caption=el.createDiv({cls:'primecore-filter-caption primecore-source-caption'});

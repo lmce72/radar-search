@@ -182,7 +182,7 @@ _buildVaultSearchPanel() {
                 gap: "2px",
                 minWidth: '0'
             });
-            const _mkTab = (iconName: string, label: string, tabKey: 'vault' | 'web') => {
+            const _mkTab = (iconName: string, label: string, tabKey: 'vault' | 'web' | 'ai') => {
                 const div: TabElement = this._panelTabRow.createEl('button', {cls:'primecore-result-tab',attr: {type: 'button', role: 'tab'}});
                 div.setAttribute('aria-label', label);
                 div.setAttribute("tabindex", "0");
@@ -196,14 +196,18 @@ _buildVaultSearchPanel() {
                 this._listen(div, 'keydown', event => {
                     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
                     event.preventDefault(); event.stopPropagation();
-                    const next = event.key === 'Home' ? 'vault' : event.key === 'End' ? 'web' : tabKey === 'vault' ? 'web' : 'vault';
+                    const tabs: Array<'vault'|'web'|'ai'> = ['vault','web','ai'];
+                    const index=tabs.indexOf(tabKey);
+                    const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[tabs.length-1]
+                        : tabs[(index+(event.key==='ArrowLeft'?-1:1)+tabs.length)%tabs.length];
                     this._switchPanelTab(next);
-                    (next === 'vault' ? this._panelTabVault : this._panelTabWeb)?.focus();
+                    (next === 'vault' ? this._panelTabVault : next === 'web' ? this._panelTabWeb : this._panelTabAi)?.focus();
                 });
                 return div;
             };
             this._panelTabVault = _mkTab("vault", "Vault", "vault");
             this._panelTabWeb   = _mkTab("globe", "Web", "web");
+            this._panelTabAi    = _mkTab("sparkles", "AI", "ai");
 
             // ── Vault 搜索选项区（vault/global 模式显示）────────────────────────
             const vaultSection = this._vaultSearchPanel.createDiv();
@@ -386,45 +390,56 @@ _applyPanelBtnStyle(_panelOpen: boolean): void {
             this._setSearchButtonBackground(this._contentToggleBtn);
         }
 
-_switchPanelTab(tab: 'vault' | 'web'): void {
-            if (!this._panelVaultSection || !this._panelWebSection) return;
+_switchPanelTab(tab: 'vault' | 'web' | 'ai', activate = true): void {
+            if (!this._panelVaultSection || !this._panelWebSection || !this._panelAiSection) return;
             this._panelActiveTab = tab;
-            this._panelAiSection?.setCssStyles({display: "none"});
-            const showVault = tab === "vault";
-            this._panelVaultSection.setCssStyles({display: showVault ? "block" : "none"});
-            this._panelWebSection.setCssStyles({display: showVault ? "none"  : "block"});
+            this._panelVaultSection.setCssStyles({display: tab === "vault" ? "block" : "none"});
+            this._panelWebSection.setCssStyles({display: tab === "web" ? "block" : "none"});
+            this._panelAiSection.setCssStyles({display: tab === "ai" ? "block" : "none"});
+            if (tab === "ai") this._syncAiOptionsSection();
             // 与结果分类共用下边框样式。 / Share underline styling with result categories.
-            [this._panelTabVault, this._panelTabWeb].forEach(div => {
-                if (!div) return;
-                const isActive = div._tabKey === tab;
+            for (const [div, key] of [[this._panelTabVault, 'vault'], [this._panelTabWeb, 'web'], [this._panelTabAi, 'ai']] as const) {
+                if (!div) continue;
+                const isActive = key === tab;
                 div.setAttribute('aria-selected', String(isActive));
                 div.toggleClass('is-active', isActive);
                 div.tabIndex = isActive ? 0 : -1;
-            });
+            }
+            if(!activate)return;
             if(tab==='web'&&this._mode==='global')this._activateWebCategory();
+            else if(tab==='ai'&&this._mode==='global')this._activateAiCategory();
         }
 
 _refreshPanelForMode(mode: SearchMode): void {
             if (!this._panelTabRow) return;
             const isGlobal = mode === "global";
-            // global 模式显示双 tab；vault/web/ai 模式只显示对应区域。
-            // Global shows both tabs; vault/web/AI show only their own section.
+            // global 模式显示 Vault/Web/AI 三个 tab；其它模式只显示对应区域。
+            // Global shows Vault/Web/AI tabs; other modes show only their own section.
             this._panelTabRow.setCssStyles({display: isGlobal ? "flex" : "none"});
             if (this._panelHeading) {
                 this._panelHeading.setText(mode === "ai" ? "AI 搜索设置" : "");
                 this._panelHeading.setCssStyles({display: mode === "ai" ? "" : "none"});
             }
-            if (mode === "ai") this._syncAiOptionsSection();
-            this._panelAiSection?.setCssStyles({display: mode === "ai" ? "block" : "none"});
+            if (mode === "ai") {
+                this._panelVaultSection.setCssStyles({display: "none"});
+                this._panelWebSection.setCssStyles({display: "none"});
+                this._panelAiSection?.setCssStyles({display: "block"});
+                this._syncAiOptionsSection();
+                return;
+            }
+            this._panelAiSection?.setCssStyles({display: "none"});
             if (mode === "vault") {
                 this._panelVaultSection.setCssStyles({display: "block"});
                 this._panelWebSection.setCssStyles({display: "none"});
-            } else if (mode === "web"||mode==='ai') {
+            } else if (mode === "web") {
                 this._panelVaultSection.setCssStyles({display: "none"});
-                this._panelWebSection.setCssStyles({display: mode === "web" ? "block" : "none"});
+                this._panelWebSection.setCssStyles({display: "block"});
             } else {
-                this._switchPanelTab("vault");
+                // Open on the tab matching the selected category; syncing is not activation,
+                // so reopening the panel must not fire another search.
+                // 打开时对齐当前类别；同步不算激活，重开面板不会重复搜索。
+                const tab = this._preferredResultCategory === "ai" ? "ai" : this._preferredResultCategory === "web" ? "web" : "vault";
+                this._switchPanelTab(tab, false);
             }
-            if (mode === "global" && this._panelActiveTab === "web") this._activateWebCategory();
         }
 };

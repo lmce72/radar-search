@@ -2,13 +2,13 @@ import { validateSetting } from './schema.ts';
 import type {SearchSettings, SettingsPatch} from '../types.ts';
 import {toText} from '../shared/text.ts';
 
-export type ModelKey = 'engines' | 'webSources' | 'searchPresets' | 'excludePaths';
+export type ModelKey = 'engines' | 'webSources' | 'searchPresets' | 'excludePaths' | 'aiSources';
 export type ModelValue = Record<string, unknown> | string;
 export interface FieldSpec {
   key: string;
   label: string;
   placeholder?: string;
-  type?: 'toggle' | 'select' | 'paths' | 'icon' | 'fields';
+  type?: 'toggle' | 'select' | 'paths' | 'icon' | 'fields' | 'password';
   options?: Record<string, string>;
   fields?: FieldSpec[];
 }
@@ -48,7 +48,22 @@ export const MODEL_SPECS: Record<ModelKey, ModelSpec> = {
       {key:'icon',label:'图标',type:'icon',placeholder:'例如：folder、book-open'}
     ]
   },
-  excludePaths:{singular:'路径',strings:true,placeholder:'例如：Projects/Archive、glob:**/assets/**、regex:/表达式/i',create:()=>''}
+  excludePaths:{singular:'路径',strings:true,placeholder:'例如：Projects/Archive、glob:**/assets/**、regex:/表达式/i',create:()=>''},
+  aiSources:{
+    singular:'AI 搜索源',
+    create:()=>({id:`ai-${crypto.randomUUID().slice(0,8)}`,name:'',provider:'tavily',apiKey:'',endpoint:'',model:'gpt-4o-mini',enabled:true}),
+    fields:[
+      {key:'name',label:'名称',placeholder:'例如：Tavily 主账号'},
+      {key:'provider',label:'平台',type:'select',options:{tavily:'Tavily',exa:'Exa',jina:'Jina AI Search',custom:'自定义 / 其它 API'}},
+      {key:'enabled',label:'启用',type:'toggle'},
+      {key:'advanced',label:'密钥与高级选项',type:'fields',fields:[
+        {key:'apiKey',label:'API Key',type:'password',placeholder:'仅保存在本插件 data.json'},
+        {key:'endpoint',label:'自定义 API 地址',placeholder:'自定义平台必填'},
+        {key:'model',label:'模型',placeholder:'例如：gpt-4o-mini'},
+        {key:'id',label:'标识',placeholder:'自动生成，一般无需修改'}
+      ]}
+    ]
+  }
 };
 export const INDEX_FIELDS: Array<{key:string;label:string;description:string;default:boolean}> = [
   {key:'enabled',label:'启用搜索索引',description:'在后台建立索引，减少逐次扫描文件。',default:true},
@@ -101,6 +116,10 @@ export class CollectionDraft {
       if(!item.label)throw new Error(`第 ${index+1} 个信息源：请填写名称。`);
       if(!item.domain||toText(item.domain).includes('://'))throw new Error(`第 ${index+1} 个信息源：填写域名（例如 github.com），不要包含 https://。`);
     });
+    if(this.key==='aiSources')(value as Array<Record<string, unknown>>).forEach((item,index)=>{
+      if(!toText(item.name).trim())throw new Error(`第 ${index+1} 个 AI 搜索源：请填写名称。`);
+      if(item.provider==='custom'&&!toText(item.endpoint).trim())throw new Error(`第 ${index+1} 个 AI 搜索源：自定义平台需要填写 API 地址。`);
+    });
     return validateSetting(this.key,value);
   }
   changes(settings: SearchSettings): SettingsPatch {
@@ -113,6 +132,18 @@ export class CollectionDraft {
     if(this.key==='engines'&&settings.activeEngineId) {
       const index=this.rows.findIndex(row=>(row.original as Record<string, unknown> | null)?.id===settings.activeEngineId);
       changes.activeEngineId=index<0?null:(value as Array<Record<string, unknown>>)[index].id as string;
+    }
+    if(this.key==='aiSources'){
+      const rows=value as Array<Record<string,unknown>>,first=rows[0];
+      changes.aiApiKey=first?toText(first.apiKey):'';changes.aiEndpoint=first?toText(first.endpoint):'';
+      changes.aiModel=first?toText(first.model):'gpt-4o-mini';
+      if(first)changes.aiProvider=first.provider as SearchSettings['aiProvider'];
+    }
+    if(this.key==='aiSources'&&settings.activeAiSourceIds!==null){
+      changes.activeAiSourceIds=settings.activeAiSourceIds.flatMap(id=>{
+        const index=this.rows.findIndex(row=>(row.original as Record<string,unknown>|null)?.id===id);
+        return index<0?[]:[(value as Array<Record<string,unknown>>)[index].id as string];
+      });
     }
     if(this.key==='engines'&&settings.activeEngineIds!==null){
       changes.activeEngineIds=settings.activeEngineIds.flatMap(id=>{

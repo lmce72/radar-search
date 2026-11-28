@@ -30,7 +30,7 @@ export const DEFAULT_SETTINGS: SearchSettings = {
     {id:'perplexity',name:'Perplexity AI',url:'https://www.perplexity.ai/search?q={q}',suggest:'',enabled:false}
   ],
   searchIndex: {enabled:true,content:true,bigrams:true,debug:false}, debug:false,
-  aiProvider:'tavily',aiApiKey:'',aiEndpoint:'',aiModel:'gpt-4o-mini',aiSearchTrigger:'auto'
+  aiProvider:'tavily',aiApiKey:'',aiEndpoint:'',aiModel:'gpt-4o-mini',aiSearchTrigger:'auto',aiSources:[],activeAiSourceIds:null
 };
 
 export const CHOICES = {
@@ -85,6 +85,18 @@ export function validateSetting(key: string, value: unknown): unknown {
   if (key==='activeEngineId' && value!==null && typeof value!=='string') throw new Error('引擎 ID 必须是文本或 null');
   if(key==='activeEngineIds'&&value!==null&&(!Array.isArray(value)||!value.every(id=>typeof id==='string'&&!!id)||new Set(value).size!==value.length))throw Error('选中的搜索引擎需要唯一 ID 列表，或 null 表示全部');
   if(key==='aiSearchTrigger'&&value!=='auto'&&value!=='manual')throw new Error('AI 搜索触发方式必须是 auto 或 manual');
+  if(key==='activeAiSourceIds'&&value!==null&&(!Array.isArray(value)||!value.every(id=>typeof id==='string'&&!!id)||new Set(value).size!==value.length))throw Error('选中的 AI 搜索源需要唯一 ID 列表，或 null 表示全部');
+  if(key==='aiSources'){
+    if(!Array.isArray(value))throw new Error('AI 搜索源需要数组');
+    const ids=new Set<string>();
+    for(const item of value as Array<Record<string,unknown>>){
+      if(!item||typeof item.id!=='string'||!item.id||ids.has(item.id)||typeof item.name!=='string'||!item.name
+        ||!['tavily','exa','jina','custom'].includes(typeof item.provider==='string'?item.provider:'')
+        ||typeof item.apiKey!=='string'||typeof item.endpoint!=='string'||typeof item.model!=='string'||typeof item.enabled!=='boolean')
+        throw new Error('AI 搜索源需要唯一 id、名称、平台、API Key、地址、模型与启用状态');
+      ids.add(item.id);
+    }
+  }
   if (key==='searchIndex') {
     if (!value || typeof value!=='object' || Array.isArray(value) || !Object.values(value as Record<string, unknown>).every(item=>typeof item==='boolean')) throw new Error('需要布尔值组成的 JSON 对象');
     if (Object.keys(value).some(option=>!['enabled','content','bigrams','debug'].includes(option))) throw new Error('未知索引选项');
@@ -111,6 +123,22 @@ export function normalizeSettings(input: unknown, onInvalid: (key:string,error:E
   // 旧版单选仅迁移一次；新版空数组明确表示没有选中引擎。
   if(source.activeEngineIds===undefined)result.activeEngineIds=result.activeEngineId?[result.activeEngineId]:null;
   else result.activeEngineId=result.activeEngineIds?.length===1?result.activeEngineIds[0]:null;
+  // Legacy single-provider settings become the first AI source once.
+  // 旧的单平台配置迁移为第一个 AI 搜索源；之后只维护 aiSources。
+  if(source.aiSources===undefined){
+    const provider=typeof source.aiProvider==='string'&&['tavily','exa','jina','custom'].includes(source.aiProvider)?source.aiProvider as 'tavily'|'exa'|'jina'|'custom':'tavily';
+    const name={tavily:'Tavily',exa:'Exa',jina:'Jina AI Search',custom:'自定义 API'}[provider];
+    const legacyKey=typeof source.aiApiKey==='string'?source.aiApiKey:'';
+    const legacyEndpoint=typeof source.aiEndpoint==='string'?source.aiEndpoint:'';
+    const legacyModel=typeof source.aiModel==='string'?source.aiModel:'gpt-4o-mini';
+    result.aiSources=legacyKey||legacyEndpoint||provider!=='tavily'
+      ?[{id:`${provider}-default`,name,provider,apiKey:legacyKey,endpoint:legacyEndpoint,model:legacyModel,enabled:true}]
+      :[];
+  }
+  if(source.activeAiSourceIds===undefined)result.activeAiSourceIds=null;
+  const firstAiSource=result.aiSources[0];
+  if(firstAiSource){result.aiProvider=firstAiSource.provider;result.aiApiKey=firstAiSource.apiKey;result.aiEndpoint=firstAiSource.endpoint;result.aiModel=firstAiSource.model;}
+  else {result.aiApiKey='';result.aiEndpoint='';}
   if(source.searchShortcuts===undefined){try{result.searchShortcuts=migrateSearchShortcuts(source);}catch(error){onInvalid('searchShortcuts',error as Error);}}
   return result;
 }

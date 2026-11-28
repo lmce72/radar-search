@@ -213,10 +213,11 @@ export interface SearchBarFields {
   _panelHeading: HTMLElement | null;
   _panelTabVault: TabElement | null;
   _panelTabWeb: TabElement | null;
+  _panelTabAi: TabElement | null;
   _panelVaultSection: HTMLElement | null;
   _panelWebSection: HTMLElement | null;
   _panelAiSection: HTMLElement | null;
-  _panelActiveTab: 'vault' | 'web';
+  _panelActiveTab: 'vault' | 'web' | 'ai';
 
   _resultToolsEl: HTMLElement;
   _sortButton: ActionButton;
@@ -391,6 +392,7 @@ export interface SearchBarHost extends Component, SearchBarFields {
   _openQuickExclusions(anchor: HTMLElement, path?: string): void;
   _activeWebEngine(): {id:string;enabled:boolean;url?:unknown}|null;
   _activateWebCategory(): void;
+  _activateAiCategory(): void;
 
   _syncSearchAction(): void;
   _openResultsPage(): void;

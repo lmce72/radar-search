@@ -19,6 +19,18 @@ test('editing an engine ID updates selection; deleting it restores all-engine se
   expect(draft.changes(settings).activeEngineId).toBe('google-work');
   draft.remove(draft.rows[0]);expect(draft.changes(settings).activeEngineId).toBeNull();
 });
+test('AI source edits remap the selected list and custom sources require an endpoint',()=>{
+  const settings=structuredClone(DEFAULT_SETTINGS);
+  settings.aiSources=[{id:'a',name:'Tavily A',provider:'tavily',apiKey:'k',endpoint:'',model:'',enabled:true},{id:'b',name:'Custom B',provider:'custom',apiKey:'k',endpoint:'https://api.test',model:'m',enabled:true}];
+  settings.activeAiSourceIds=['a','b'];
+  const draft=new CollectionDraft('aiSources',settings.aiSources);
+  (draft.rows[0].value as Record<string, unknown>).id='a-work';
+  expect(draft.changes(settings).activeAiSourceIds).toEqual(['a-work','b']);
+  (draft.rows[1].value as Record<string, unknown>).endpoint='';
+  expect(()=>draft.collect()).toThrow('自定义平台需要填写 API 地址');
+  (draft.rows[1].value as Record<string, unknown>).endpoint='https://api.test';
+  draft.remove(draft.rows[0]);expect(draft.changes(settings).activeAiSourceIds).toEqual(['b']);
+});
 test('invalid rows are blocked and draft changes never mutate saved settings',()=>{
   const settings=structuredClone(DEFAULT_SETTINGS);
   const sources=new CollectionDraft('webSources',settings.webSources);
@@ -39,7 +51,7 @@ test('consolidated settings keep every current field reachable exactly once',()=
   expect(main.filter(key=>VAULT_OPTION_KEYS.includes(key))).toHaveLength(0);
   const all=main.filter(key=>key!=='vaultOptions').concat(VAULT_OPTION_KEYS);
   expect(new Set(all).size).toBe(all.length);
-  expect([...all].sort()).toEqual(Object.keys(DEFAULT_SETTINGS).filter(key=>!['searchWikiLinks','searchMdLinks','sourceOrder','recentTypeFilter','activeEngineId'].includes(key)).sort());
+  expect([...all].sort()).toEqual(Object.keys(DEFAULT_SETTINGS).filter(key=>!['searchWikiLinks','searchMdLinks','sourceOrder','recentTypeFilter','activeEngineId','activeAiSourceIds','aiProvider','aiApiKey','aiEndpoint','aiModel'].includes(key)).sort());
 });
 test('batch validates every field before mutating and persists related values together',async()=>{
   const saved=[];const store=new SettingsStore({loadData:async()=>null,saveData:async value=>saved.push(value),report:()=>{}});store.settings=structuredClone(DEFAULT_SETTINGS);

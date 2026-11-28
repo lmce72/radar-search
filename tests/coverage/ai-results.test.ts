@@ -166,6 +166,31 @@ test('switching automatic and manual AI cancels the former delay and starts a fr
  }finally{await f.cleanup();}
 });
 
+test('multiple selected AI sources each request and render their own answer',async()=>{
+ const f=fixture();try{
+  f.settings.aiSources=[
+   {id:'a',name:'Tavily A',provider:'tavily',apiKey:'key-a',endpoint:'',model:'',enabled:true},
+   {id:'b',name:'Tavily B',provider:'tavily',apiKey:'key-b',endpoint:'',model:'',enabled:true}
+  ];
+  f.settings.activeAiSourceIds=null;
+  const calls:Array<{headers?:Record<string,string>}>=[];
+  sdkState.requestUrl=async request=>{
+   const row=request as {headers?:Record<string,string>};calls.push(row);
+   const key=row.headers?.Authorization||row.headers?.['x-api-key']||'';
+   return {json:{answer:key.includes('key-a')?'answer A':'answer B'}};
+  };
+  sdkState.render=async(_app,source,parent)=>{parent.createEl('p',{text:source});};
+  f.component.setQuery('question');f.advance(3500);await settle();
+  expect(calls).toHaveLength(2);
+  expect(f.parent.querySelectorAll('.primecore-ai-answer-block')).toHaveLength(2);
+  expect(f.parent.querySelector('[role=status]')?.textContent).toContain('2 个搜索源');
+  expect(f.parent.textContent).toContain('answer A');expect(f.parent.textContent).toContain('answer B');
+  f.settings.activeAiSourceIds=['b'];f.component.setQuery('question');f.advance(3500);await settle();
+  expect(f.parent.querySelectorAll('.primecore-ai-answer-block')).toHaveLength(0);
+  expect(f.parent.querySelector('.markdown-rendered')?.textContent).toBe('answer B');
+ }finally{await f.cleanup();}
+});
+
 test('manual submit requires credentials and changing trigger does not split cached answers',async()=>{
  const f=fixture();try{
   f.settings.aiSearchTrigger='manual';f.settings.aiApiKey='';let calls=0;sdkState.requestUrl=async()=>{calls++;return {json:{answer:'answer'}};};

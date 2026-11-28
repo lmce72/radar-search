@@ -1,9 +1,10 @@
 import {requestUrl} from 'obsidian';
 import type {SearchSettings} from '../types.ts';
 
-export interface AiSource {title:string;url:string}
-export interface AiSearchResult {answer:string;sources:AiSource[];provider:string;note?:string}
+export interface AiResultSource {title:string;url:string}
+export interface AiSearchResult {answer:string;sources:AiResultSource[];provider:string;note?:string}
 export type AiProvider = SearchSettings['aiProvider'];
+export interface AiSourceView {id:string;name:string;provider:AiProvider;apiKey:string;endpoint:string;model:string}
 
 export const AI_PROVIDERS: Record<AiProvider,{label:string;free:string;endpoint:string}> = {
   tavily:{label:'Tavily',free:'每月约 1,000 次免费额度；直接返回 AI 摘要与来源。',endpoint:'https://api.tavily.com/search'},
@@ -12,6 +13,23 @@ export const AI_PROVIDERS: Record<AiProvider,{label:string;free:string;endpoint:
   custom:{label:'自定义 / 其它 API',free:'可接入 Brave Search、Serper、Perplexity 或 OpenAI 兼容接口；需填写完整地址。',endpoint:''}
 };
 
+/** Enabled AI sources, before applying the multi-select preference. */
+export function aiSourceCandidates(settings:SearchSettings):AiSourceView[] {
+  const configured=settings.aiSources?.length?settings.aiSources:[{
+    id:'legacy',name:AI_PROVIDERS[settings.aiProvider]?.label||settings.aiProvider,provider:settings.aiProvider,
+    apiKey:settings.aiApiKey,endpoint:settings.aiEndpoint,model:settings.aiModel,enabled:true
+  }];
+  return configured.filter(source=>source.enabled).map(source=>({id:source.id,name:source.name||AI_PROVIDERS[source.provider].label,
+    provider:source.provider,apiKey:source.apiKey,endpoint:source.endpoint,model:source.model}));
+}
+/** Resolve enabled sources, applying the multi-select preference.
+ * 解析已启用并选中的 AI 搜索源；旧版单平台配置仍作为单一来源可用。 */
+export function aiSourceViews(settings:SearchSettings):AiSourceView[] {
+  const enabled=aiSourceCandidates(settings);
+  const active=settings.activeAiSourceIds;
+  return active===null||active===undefined?enabled:enabled.filter(source=>active.includes(source.id));
+}
+
 const AI_REQUEST_TIMEOUT_MS=20000;
 function withTimeout<T>(promise:Promise<T>,ms=AI_REQUEST_TIMEOUT_MS):Promise<T> {
   return new Promise<T>((resolve,reject)=>{
@@ -19,11 +37,10 @@ function withTimeout<T>(promise:Promise<T>,ms=AI_REQUEST_TIMEOUT_MS):Promise<T> 
     promise.then(value=>{window.clearTimeout(timer);resolve(value);},error=>{window.clearTimeout(timer);reject(error instanceof Error?error:new Error(String(error)));});
   });
 }
-type AiSettings = Pick<SearchSettings,'aiProvider'|'aiApiKey'|'aiEndpoint'|'aiModel'>;
 type Json = Record<string,unknown>;
 function asObject(value:unknown):Json {return value&&typeof value==='object'&&!Array.isArray(value)?value as Json:{};}
 function text(value:unknown):string {return typeof value==='string'?value:'';}
-function sources(value:unknown):AiSource[] {
+function sources(value:unknown):AiResultSource[] {
   if(!Array.isArray(value))return [];
   const seen=new Set<string>();
   return value.flatMap(item=>{
@@ -45,23 +62,23 @@ function answerFrom(data:unknown):string {
   return text(row.answer)||text(row.content)||text(row.output)||text(row.text)
     ||text(asObject(choice.message).content)||'';
 }
-function sourceListFrom(data:unknown):AiSource[] {
+function sourceListFrom(data:unknown):AiResultSource[] {
   const row=asObject(data);
   return sources(row.results).concat(sources(row.sources),sources(row.citations),sources(row.data));
 }
 async function readBody(response:{json:unknown;text:string}):Promise<unknown> {
   try {return response.json;} catch {return response.text;}
 }
-function endpointFor(settings:AiSettings):string {
-  if(settings.aiProvider==='custom')return settings.aiEndpoint.trim();
-  return AI_PROVIDERS[settings.aiProvider].endpoint;
+function endpointFor(source:AiSourceView):string {
+  if(source.provider==='custom')return source.endpoint.trim();
+  return AI_PROVIDERS[source.provider].endpoint;
 }
 
 /** Preview: ask a search API for an answer and sources. API keys stay in data.json. */
-export async function requestAiSearch(settings:AiSettings,query:string):Promise<AiSearchResult> {
-  const provider=settings.aiProvider;
-  const key=settings.aiApiKey.trim();
-  const endpoint=endpointFor(settings);
+export async function requestAiSearch(source:AiSourceView,query:string):Promise<AiSearchResult> {
+  const provider=source.provider;
+  const key=source.apiKey.trim();
+  const endpoint=endpointFor(source);
   if(!endpoint)throw new Error('请先在设置中填写自定义 API 地址');
   if(!key&&provider!=='jina')throw new Error(`请先在设置中填写 ${AI_PROVIDERS[provider].label} 的 API Key`);
   const send=(params:Parameters<typeof requestUrl>[0])=>withTimeout(requestUrl(params));
@@ -102,7 +119,7 @@ export async function requestAiSearch(settings:AiSettings,query:string):Promise<
     const response=await send({
       url:endpoint,method:'POST',throw:false,
       headers:{'Content-Type':'application/json',...(key?{Authorization:`Bearer ${key}`}:{})},
-      body:JSON.stringify({query,model:settings.aiModel||undefined})
+      body:JSON.stringify({query,model:source.model||undefined})
     });
     if(response.status>=400)throw new Error(`API 返回 ${response.status}`);
     const data=await readBody(response);

@@ -4,6 +4,7 @@ export type MarkdownResultMode = 'documents' | 'elements';
 export interface AttachmentFileType {extension:string;selected:boolean}
 export type SortMode = 'relevance' | 'mtime-desc' | 'mtime-asc' | 'ctime-desc' | 'ctime-asc' | 'alpha-asc' | 'alpha-desc';
 export interface SearchEngine {id:string;name:string;url:string;suggest:string;enabled:boolean}
+export interface AiSource {id:string;name:string;provider:'tavily'|'exa'|'jina'|'custom';apiKey:string;endpoint:string;model:string;enabled:boolean}
 export interface WebSource {label:string;domain:string}
 export interface SearchPreset {name:string;mode:'白名单'|'黑名单';excludeFolders:string[];icon?:string}
 export interface IndexSettings {enabled:boolean;content:boolean;bigrams:boolean;debug:boolean}
@@ -27,6 +28,7 @@ export interface SearchSettings {
   extendedContext:boolean;defaultExpandContent:boolean;vaultSortMode:SortMode;limitContentResults:boolean;searchPresets:SearchPreset[];defaultPreset:string;
   activeEngineId:string|null;activeEngineIds:string[]|null;webSources:WebSource[];engines:SearchEngine[];
   aiProvider:'tavily'|'exa'|'jina'|'custom';aiApiKey:string;aiEndpoint:string;aiModel:string;aiSearchTrigger:'auto'|'manual';
+  aiSources:AiSource[];activeAiSourceIds:string[]|null;
   searchIndex:IndexSettings;debug:boolean;
 }
 export type SettingsPatch=Partial<SearchSettings>;

@@ -764,6 +764,10 @@ button.primecore-ai-source:hover {background:var(--background-modifier-hover);}
 /* AI preview section and question row. / AI 预览区与提问行。 */
 .primecore-ai-section {display:flex;flex-direction:column;gap:5px;padding:10px 14px;}
 .primecore-ai-head {display:flex;align-items:center;gap:6px;}
+.primecore-ai-source-row {display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:space-between;}
+.primecore-ai-source-chips {display:flex;flex-wrap:wrap;gap:6px;flex:1 1 auto;min-inline-size:0;}
+.primecore-ai-configure-icon {display:inline-flex;align-items:center;}
+.primecore-ai-source-chip:disabled {opacity:.6;cursor:default;}
 button.primecore-ai-settings {display:inline-flex;align-items:center;justify-content:center;flex:none;inline-size:26px;block-size:26px;padding:0;border:0;border-radius:5px;background:transparent;box-shadow:none;color:var(--text-muted);cursor:pointer;}
 button.primecore-ai-settings:hover {background:var(--background-modifier-hover);color:var(--text-normal);}
 
@@ -772,3 +776,7 @@ button.primecore-ai-settings:hover {background:var(--background-modifier-hover);
 .primecore-ai-result-header {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-block-end:8px;}
 .primecore-ai-result-header .setting-item-description {margin-inline-end:auto;}
 .primecore-ai-result-header button {font-size:12px;box-shadow:none;}
+.primecore-ai-answer-block {display:flex;flex-direction:column;gap:4px;padding-block:8px;border-top:1px solid var(--background-modifier-border);}
+.primecore-ai-answer-block:first-child {border-top:0;padding-block-start:0;}
+.primecore-ai-answer-source {font-size:12px;font-weight:600;color:var(--text-muted);}
+.primecore-ai-source-error {font-size:12px;color:var(--text-error);margin-block-start:4px;}

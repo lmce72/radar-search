@@ -14,6 +14,25 @@ export class SearchSettingTab extends PluginSettingTab {
 
   hide() {this.visible=false;closeIconPickers();for(const view of this.navigation.stack){view.form?.dispose();view.dispose?.();}}
 
+  /** Scroll to a named settings group after the tab is displayed.
+   * 设置页显示后滚动到指定分组；打开设置与渲染可能不同步，因此重试两次。 */
+  revealSection(title:string) {
+    const scroll=()=>{
+      const heading=[...this.containerEl.querySelectorAll<HTMLElement>('.primecore-settings-section')]
+        .find(el=>el.querySelector('.setting-item-name')?.textContent===title);
+      if(!heading)return false;
+      // Measure against the tab's own scroll container; offsetTop is relative to the
+      // settings modal instead. / 以设置页自身的滚动容器计算，offsetTop 不属于该容器。
+      const container=this.containerEl;
+      const top=heading.getBoundingClientRect().top-container.getBoundingClientRect().top+container.scrollTop;
+      container.scrollTop=Math.max(0,top-12);
+      return true;
+    };
+    const win=this.containerEl.ownerDocument.defaultView;
+    if(!win){scroll();return;}
+    win.setTimeout(()=>{scroll();win.setTimeout(scroll,300);},120);
+  }
+
   /**
    * The tab renders a custom nested editor in `display()`. Returning an empty
    * declarative list keeps that editor intact; the method exists so Obsidian

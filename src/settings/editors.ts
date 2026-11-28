@@ -253,6 +253,7 @@ export class CollectionEditor extends ModelEditor {
     control.inputEl.setAttribute('aria-label',label);control.inputEl.title=field.placeholder||'';
     control.inputEl.addClass('primecore-settings-text');
     if(field.key==='url'||field.key==='suggest')control.inputEl.addClass('primecore-settings-url');
+    if(field.type==='password'){control.inputEl.type='password';control.inputEl.autocomplete='off';}
     // Obsidian themes style TextComponent's text input; retain it for URL templates too.
     if(field.key==='url'||field.key==='suggest') {
       control.inputEl.inputMode='url';control.inputEl.spellcheck=false;control.inputEl.setAttribute('autocapitalize','off');

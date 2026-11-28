@@ -13,7 +13,7 @@ export const LABELS = {
   searchProperties:'搜索 YAML 属性',extendedContext:'扩展正文上下文',defaultExpandContent:'默认展开内容',vaultSortMode:'结果排序',limitContentResults:'限制正文结果数量',
   searchPresets:'搜索预设',defaultPreset:'默认预设',activeEngineId:'当前搜索引擎',activeEngineIds:'选中的搜索引擎',webSources:'互联网信息源',
   engines:'搜索引擎',searchIndex:'索引选项',debug:'开发者日志',
-  aiProvider:'AI 搜索平台',aiApiKey:'API Key',aiEndpoint:'自定义 API 地址',aiModel:'模型',aiSearchTrigger:'AI 搜索触发方式'
+  aiProvider:'AI 搜索平台',aiApiKey:'API Key',aiEndpoint:'自定义 API 地址',aiModel:'模型',aiSearchTrigger:'AI 搜索触发方式',aiSources:'AI 搜索源'
 };
 export const VAULT_OPTION_KEYS = [
   'vaultContentSearch','vaultContentSearchMaxResults','limitContentResults','vaultSortMode','extendedContext','defaultExpandContent',
@@ -24,7 +24,7 @@ export const SETTINGS_GROUPS: [string,string[]][] = [
   ['搜索快捷键',['searchShortcuts']],
   ['Vault 搜索',['vaultOptions','dropdownPageSize','excludePaths','searchPresets']],
   ['互联网搜索',['browserTarget','engines','activeEngineIds','webSources']],
-  ['AI 搜索 · Preview',['aiSearchTrigger','aiProvider','aiApiKey','aiEndpoint','aiModel']],
+  ['AI 搜索 · Preview',['aiSources','aiSearchTrigger']],
   ['新标签页与最近打开',['newTabSearch','recentFilesEnabled','recentFilesDays','recentFilesLimit','defaultRecordView','recentFileTypes','fileTypeHandlers','warnUnknownFileType']],
   ['历史与索引',['historyRetentionMode','historyRetentionDays','historyPageSize','searchIndex','debug']]
 ];
@@ -59,6 +59,7 @@ export const DESCRIPTIONS = {
   aiProvider:'在搜索框选择 AI 搜索；停止输入约 3.5 秒后请求并在结果区显示回答。',
   aiSearchTrigger:'自动模式停止输入 3.5 秒后请求；手动模式仅点击双子星搜索键或按回车后请求。',
   aiApiKey:'仅保存在本插件 data.json；Preview 阶段请使用专用/可撤销的密钥。',
+  aiSources:'可添加多个 API 搜索源并分别填写平台、Key 与模型；在 AI 面板中点击搜索源名称多选参与本次回答的来源。',
   aiEndpoint:'仅自定义平台需要；填写接收 POST JSON 的完整地址。',
   aiModel:'自定义平台或 OpenAI 兼容接口使用的模型名。'
 };

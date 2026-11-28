@@ -55,6 +55,7 @@ test('AI mode and multi-engine preferences survive persistence and legacy single
  expect(normalizeSettings({activeEngineId:'google'}).activeEngineIds).toEqual(['google']);
  expect(normalizeSettings({activeEngineId:'bing',activeEngineIds:[]}).activeEngineIds).toEqual([]);
  expect(normalizeSettings({defaultMode:'ai'}).defaultMode).toBe('ai');
+ expect(normalizeSettings({aiProvider:'exa',aiApiKey:'secret'}).aiSources).toEqual([{id:'exa-default',name:'Exa',provider:'exa',apiKey:'secret',endpoint:'',model:'gpt-4o-mini',enabled:true}]);
  expect(parseHistoryRecords([{q:'question',mode:'ai',ts:1}])[0].mode).toBe('ai');
 });
 
@@ -83,16 +84,61 @@ test('AI options panel shows only AI controls and persists the trigger',async()=
   expect(f.bar._panelHeading?.textContent).toBe('AI 搜索设置');expect(f.bar._panelHeading?.style.display).not.toBe('none');
   expect(f.bar._panelWebSection.style.display).toBe('none');expect(f.bar._panelVaultSection.style.display).toBe('none');
   const section=f.bar._panelAiSection!;
-  expect(section.querySelector('.primecore-ai-search-btn')).not.toBeNull();
-  expect(section.querySelector('[aria-label="打开 AI 搜索设置"]')).not.toBeNull();
+  expect(section.querySelector('.primecore-ai-search-btn')).toBeNull();
+  expect(section.querySelector('[aria-label="配置 AI 搜索源"]')).not.toBeNull();
+  expect(section.textContent).not.toContain('芯片');
   const select=section.querySelector('select')!;expect(select.value).toBe('auto');
   select.value='manual';select.dispatchEvent(new f.env.window.Event('change'));await settle();
   expect(f.plugin.settings.aiSearchTrigger).toBe('manual');expect(f.bar.cfg.aiSearchTrigger).toBe('manual');
   expect(f.bar._goBtn.style.display).toBe('flex');expect(f.bar._panelAiSection).not.toBeNull();
   f.plugin.settings.aiApiKey='fixture-key';f.bar._refreshPanelForMode('ai');
-  expect(section.textContent).toContain('已配置 API Key');
-  expect(section.querySelector('.primecore-ai-search-label')?.textContent).toBe('输入问题开始搜索');
+  expect(section.textContent).toContain('已配置');
   expect(select.value).toBe('manual');
+  let target:string|undefined;f.plugin.openSettings=(section?)=>target=section;
+  section.querySelector<HTMLButtonElement>('[aria-label="配置 AI 搜索源"]')!.click();
+  expect(target).toBe('ai');
+ }finally{await f.cleanup();}
+});
+
+test('global options expose an AI tab and reopen on AI settings when AI is selected',async()=>{
+ const f=await searchbarFixture({defaultMode:'global',aiProvider:'tavily',aiApiKey:'fixture-key'});try{
+  f.bar._contentToggleBtn.click();
+  expect(f.bar._panelTabAi).not.toBeNull();expect(f.bar._panelActiveTab).toBe('vault');
+  f.bar._panelTabAi!.click();await settle();
+  expect(f.bar._panelActiveTab).toBe('ai');expect(f.bar._resultCategory).toBe('ai');
+  expect(f.bar._panelAiSection?.style.display).toBe('block');
+  expect(f.bar._panelWebSection.style.display).toBe('none');expect(f.bar._panelVaultSection.style.display).toBe('none');
+  expect(f.bar._panelAiSection?.textContent).toContain('已配置');
+  f.bar._closePanel({restoreDropdown:false});f.bar._contentToggleBtn.click();
+  expect(f.bar._panelActiveTab).toBe('ai');
+ }finally{await f.cleanup();}
+});
+
+test('AI options chips multi-select sources and persist the selection',async()=>{
+ const f=await searchbarFixture({defaultMode:'ai',aiSources:[
+  {id:'a',name:'Tavily A',provider:'tavily',apiKey:'key-a',endpoint:'',model:'',enabled:true},
+  {id:'b',name:'Exa B',provider:'exa',apiKey:'key-b',endpoint:'',model:'',enabled:true}
+ ]});try{
+  f.bar._contentToggleBtn.click();
+  const chips=()=>[...f.bar._panelAiSection!.querySelectorAll<HTMLButtonElement>('[data-ai-sources] button')];
+  expect(chips()).toHaveLength(2);expect(chips().every(chip=>chip.getAttribute('aria-pressed')==='true')).toBe(true);
+  expect(f.bar._panelAiSection?.textContent).toContain('已选择 2 个搜索源');
+  chips()[0].click();await settle();
+  expect(f.plugin.settings.activeAiSourceIds).toEqual(['b']);
+  expect(chips()[0].getAttribute('aria-pressed')).toBe('false');expect(chips()[1].getAttribute('aria-pressed')).toBe('true');
+  chips()[1].click();await settle();
+  expect(f.plugin.settings.activeAiSourceIds).toEqual([]);
+  expect(chips().every(chip=>chip.getAttribute('aria-pressed')==='false')).toBe(true);
+  expect(f.bar._panelAiSection?.textContent).toContain('未选择搜索源');
+ }finally{await f.cleanup();}
+});
+
+test('the category caption only appears where multiple categories exist',async()=>{
+ const f=await searchbarFixture({defaultMode:'global'});try{
+  const caption=()=>f.bar._barLeft.querySelector('.primecore-source-caption');
+  f.bar._renderResultCategories();expect(caption()).not.toBeNull();
+  f.bar._selectMode('web',false);f.bar._renderResultCategories();expect(caption()).toBeNull();
+  f.bar._selectMode('ai',false);f.bar._renderResultCategories();expect(caption()).toBeNull();
  }finally{await f.cleanup();}
 });
 
