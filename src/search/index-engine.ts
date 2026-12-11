@@ -113,7 +113,7 @@ export function createSearchIndexEngine() {
     const BIG_FILE = 32 * 1024;       // 超此长度的正文按块 tokenize / chunk large notes
     const BIG_FILE_CHUNK = 32 * 1024;
     const DELTA_MAX_DOCS = 200;
-    const MAX_INDEX_TERMS=250000,MAX_INDEX_POSTINGS=1000000,MAX_PINYIN_TERMS=120000;
+    const MAX_INDEX_TERMS=400000,MAX_INDEX_POSTINGS=2000000,MAX_PINYIN_TERMS=150000,MAX_PINYIN_POSTINGS=250000;
     const TOKEN_SPLIT_RE = /[\s\p{P}\p{S}]+/u;
     // 围栏代码块：整体剔除（代码会显著撑大索引）
     const FENCED_CODE_RE = /(^|\n)[ \t]*(?:```|~~~)[\s\S]*?(?:\n[ \t]*(?:```|~~~)[^\n]*|$)/g;
@@ -375,6 +375,7 @@ za zai zan zang zao ze zei zen zeng zha zhai zhan zhang zhao zhe zhei zhen zheng
   declare docLen: Uint32Array;
   declare sumLen: number;
   declare _derivedCount: number;
+  declare _derivedPostings: number;
 
         constructor(docCount: number) {
             this._wordIds = new Map();
@@ -386,6 +387,7 @@ za zai zan zang zao ze zei zen zeng zha zhai zhan zhang zhao zhe zhei zhen zheng
             this.docLen = new Uint32Array(docCount || 0);
             this.sumLen = 0;
             this._derivedCount = 0;
+            this._derivedPostings = 0;
         }
 
         wordIdOf(key: string): number {
@@ -402,7 +404,11 @@ za zai zan zang zao ze zei zen zeng zha zhai zhan zhang zhao zhe zhei zhen zheng
             if (id === undefined) { id = this._biKeys.length; this._biIds.set(key, id); this._biKeys.push(key); }
             return id;
         }
-        addWord(key: string, docId: number, tf: number) { this._wordPool.add(this.wordIdOf(key), docId, tf); }
+        addWord(key: string, docId: number, tf: number) {
+            const first = key.charCodeAt(0);
+            if (first === PINYIN_PREFIX.charCodeAt(0) || first === PINYIN_INITIAL_PREFIX.charCodeAt(0)) this._derivedPostings++;
+            this._wordPool.add(this.wordIdOf(key), docId, tf);
+        }
         addBigram(key: number, docId: number, tf: number) { this._biPool.add(this.bigramIdOf(key), docId, tf); }
         addLength(docId: number, len: number) { this.docLen[docId] += len; this.sumLen += len; }
 
@@ -412,6 +418,10 @@ za zai zan zang zao ze zei zen zeng zha zhai zhan zhang zhao zhe zhei zhen zheng
          *  Derived pinyin term count; it has its own budget so pinyin cannot push the main
          *  index over the fallback threshold. O(1): incremented when a term id is first created. */
         get derivedTermCount(){ return this._derivedCount; }
+        /** 派生拼音 posting 数：与主体 posting 分开计预算，拼音不会把主索引挤到降级。
+         *  Derived pinyin postings are budgeted separately so transliterations cannot push the
+         *  main index into fallback mode. */
+        get derivedPostingCount(){ return this._derivedPostings; }
         /** 冻结：词表排序 + posting 压紧成扁平数组 / sort dictionaries, compact postings */
         freeze() {
             const wordCount = this._wordKeys.length;
@@ -1039,13 +1049,18 @@ za zai zan zang zao ze zei zen zeng zha zhai zhan zhang zhao zhe zhei zhen zheng
             catch(error){this._warn(`isExcluded 抛错 ${path}:`,error);return false;}
         }
         _checkBudget(builders:Record<string,FieldBuilder>):void {
-            let terms=0,postings=0,derived=0;
-            for(const builder of Object.values(builders)){terms+=builder.termCount;postings+=builder.postingCount;derived+=builder.derivedTermCount;}
-            // 拼音词条使用独立上限：达到上限说明名称类字段异常庞大，让索引降级比让主体词表
-            // 被拼音挤爆更安全；主体词表仍按原预算计算。
-            // Pinyin has its own cap; if name-like fields are pathologically large, degrading is
-            // safer than letting transliterations consume the main vocabulary budget.
-            if(terms-derived>MAX_INDEX_TERMS||derived>MAX_PINYIN_TERMS||postings>MAX_INDEX_POSTINGS)throw new Error('Index memory budget exceeded; using bounded live search');
+            let terms=0,postings=0,derivedTerms=0,derivedPostings=0;
+            for(const builder of Object.values(builders)){
+                terms+=builder.termCount;postings+=builder.postingCount;
+                derivedTerms+=builder.derivedTermCount;derivedPostings+=builder.derivedPostingCount;
+            }
+            // 拼音词条与 posting 使用独立上限：达到上限说明名称类字段异常庞大，让索引降级比
+            // 让主体词表被拼音挤爆更安全；主体预算按扣除拼音后的数量计算。
+            // Pinyin terms and postings have their own caps; the main budget is computed after
+            // subtracting them, so transliterations never push a healthy index into fallback.
+            if(terms-derivedTerms>MAX_INDEX_TERMS||derivedTerms>MAX_PINYIN_TERMS
+                ||postings-derivedPostings>MAX_INDEX_POSTINGS||derivedPostings>MAX_PINYIN_POSTINGS)
+                throw new Error('Index memory budget exceeded; using bounded live search');
         }
         _degrade(error:unknown):void {
             this._buildToken++;clearTimer(this._rebuildTimer);this._rebuildTimer=null;this._reindexQueue.clear();
