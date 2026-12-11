@@ -11,12 +11,15 @@
 const MAX_OCCURRENCES_PER_TERM = 400;
 
 /** Exact name > prefix > contiguous occurrence > scattered/fuzzy matches.
- * 文件名完整匹配优先，其次前缀、连续子串，再按词距细排模糊结果。 */
+ *  Within a tier, fewer characters outside the query ranks higher.
+ * 文件名完整匹配优先，其次前缀、连续子串；同一档内查询词之外的字符越少越高。 */
 export function filenameScore(name:string,path:string,terms:readonly string[]):number {
   const wanted=normalizedTerms(terms),query=wanted.join(' '),label=name.toLowerCase();
   if(!query)return 0;
   const tier=label===query?4:label.startsWith(query)?3:label.includes(query)?2:wanted.every(term=>label.includes(term))?1:0;
-  return tier*10000+proximityScore(name,terms)+proximityScore(path,terms)*0.1;
+  const at=label.indexOf(query);
+  const specificity=at<0?0:Math.round(1000/(1+(label.length-query.length)/Math.max(1,query.length)));
+  return tier*10000+specificity+proximityScore(name,terms)+proximityScore(path,terms)*0.1;
 }
 
 function normalizedTerms(terms: readonly string[]): string[] {

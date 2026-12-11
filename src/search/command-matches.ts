@@ -10,7 +10,12 @@ function fieldScore(text: string, query: string, terms: string[], fuzzy: FuzzyFn
   const normalized=text.toLowerCase().replace(/\s+/g,' ').trim();
   if(normalized===query)return 5;
   const at=normalized.indexOf(query);
-  if(at>=0)return 4+1/(2+at);
+  // 查询词后的字符越少越相关；同时保留「越靠前越好」的位置信号。
+  // Fewer characters after the query ranks higher, while earlier positions still help.
+  if(at>=0) {
+    const trailing=normalized.length-at-query.length;
+    return 4+0.5/(1+trailing/Math.max(1,query.length))+0.5/(1+at);
+  }
   if(terms.every(term=>normalized.includes(term))) {
     const proximity=proximityScore(normalized,terms);
     return 3+proximity/(1+proximity);

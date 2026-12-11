@@ -103,7 +103,9 @@ export function createSearchIndexEngine() {
     const MAX_PREFIX_TERMS = 64;      // 单个查询词最多展开的词条数 / max expansions per query term
     const MAX_SCAN_POSTINGS = 200000; // 单词条 posting 扫描预算 / per-term posting scan budget
     const PREFIX_WEIGHT = 0.375;      // MiniSearch 前缀权重系数 / MiniSearch prefix weight
-    const TITLE_EXACT_BOOST = 100;    // 标题前缀精确命中倍率 / exact title-prefix multiplier
+    const TITLE_EXACT_BOOST = 200;    // 标题完整命中倍率 / exact title multiplier
+    const TITLE_PREFIX_BOOST = 100;   // 标题前缀命中上限，查询后字符越多倍率越低 / prefix ceiling
+    const TITLE_CONTAINS_BOOST = 1.5; // 标题中段命中倍率 / contains multiplier
     const TAG_EXACT_BOOST = 100;      // #标签 精确命中倍率 / exact tag multiplier
     const MAX_TOKEN_CHARS = 64;       // 拉丁词条最长字符数，超长视为噪声 / longest Latin token kept
     const TF_CAP = 255;               // 词频上限（打包进 8 位）/ term frequency cap
@@ -204,6 +206,19 @@ za zai zan zang zao ze zei zen zeng zha zhai zhan zhang zhao zhe zhei zhen zheng
         // NFKC folds full-width letters/digits to ASCII, then ü becomes v (the common IME
         // spelling for nv/lv), before accent folding.
         return String(text).normalize("NFKC").replace(/[üÜǖǘǚǜ]/g, "v").normalize("NFD").replace(COMBINING_RE, "").normalize("NFC").toLowerCase();
+    }
+    /** 标题匹配倍率：精确 > 前缀 > 中段；查询词后的字符越少，前缀倍率越高。
+     *  Title match boost: exact > prefix > contains, and fewer characters after the query
+     *  ranks higher within the prefix tier (the Quick Switcher principle). */
+    function titleMatchBoost(name: string, query: string): number {
+        const at = name.indexOf(query);
+        if (at < 0) return 1;
+        const trailing = name.length - at - query.length;
+        if (at === 0) {
+            if (trailing === 0) return TITLE_EXACT_BOOST;
+            return 1 + (TITLE_PREFIX_BOOST - 1) / (1 + trailing / Math.max(1, query.length / 2));
+        }
+        return 1 + (TITLE_CONTAINS_BOOST - 1) / (1 + (at + trailing) / Math.max(1, query.length));
     }
     /** One pinyin item per UTF-16 code unit, aligned with `tok.length`.
      * 每个 UTF-16 码元一个拼音项，与 `tok.length` 对齐；无法对齐时返回 null。 */
@@ -1490,10 +1505,15 @@ za zai zan zang zao ze zei zen zeng zha zhai zhan zhang zhao zhe zhei zhen zheng
             }
             if (!results.length) return { ready: true, results: [], queryMs: Math.round((now() - t0) * 100) / 100, total: 0 };
 
-            // 后处理：标题前缀精确命中 ×100；#标签 精确命中 ×100（与 Omnisearch 一致）
+            // 后处理：标题匹配按「精确 > 前缀 > 中段」加权；前缀命中时查询后的字符越少倍率越高。
+            // #标签 精确命中 ×100。Title matches use exact > prefix > contains; within prefix
+            // matches, fewer trailing characters yield a higher multiplier.
             const titleNeedle = q.tokens.join(" ").trim();
             for (const r of results) {
-                if (titleNeedle && r.basename && normalizeText(r.basename).startsWith(titleNeedle)) r.score *= TITLE_EXACT_BOOST;
+                if (titleNeedle && r.basename) {
+                    const boost = titleMatchBoost(normalizeText(r.basename), titleNeedle);
+                    if (boost !== 1) r.score *= boost;
+                }
                 if (q.tags.length && r.tags) {
                     for (const t of q.tags) { if (r.tags.indexOf(t) !== -1) { r.score *= TAG_EXACT_BOOST; break; } }
                 }

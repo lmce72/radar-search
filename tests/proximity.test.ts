@@ -31,4 +31,5 @@ test("filename ranking prefers exact names, then prefixes, then substring matche
  expect(filenameScore("n","Folder/n.md",["n"])).toBeGreaterThan(filenameScore("needle","needle.md",["n"]));
  expect(filenameScore("needle","needle.md",["n"])).toBeGreaterThan(filenameScore("plan","plan.md",["n"]));
  expect(filenameScore("needle","needle.md",["needle"])).toBeGreaterThan(filenameScore("project needle","project needle.md",["needle"]));
+ expect(filenameScore("needle","needle.md",["n"])).toBeGreaterThan(filenameScore("needlework","needlework.md",["n"]));
 });

@@ -31,6 +31,13 @@ test('hidden and visible commands use one ranking with deduplication and stable 
   expect(ranked.map(match=>[match.command.id,match.hidden])).toEqual([['duplicate',false],['hidden',true],['visible',false]]);
 });
 
+test('commands with less trailing text rank higher',()=>{
+  const commands=[{id:'long',name:'快速切换: 打开快速切换'},{id:'short',name:'快速切换面板'},{id:'mid',name:'设置: 快速切换'}];
+  const ranked=rankCommandCandidates(commands,[],'快速切换',['快速切换'],null).map(match=>match.command.id);
+  expect(ranked[0]).toBe('short');
+  expect(ranked.indexOf('short')).toBeLessThan(ranked.indexOf('long'));
+});
+
 test('literal fallback preserves ID-only and mixed-field queries and rejects empty input',()=>{
   const commands=[{id:'editor:open',name:'New document'}];
   expect(rankCommandCandidates(commands,[],'EDITOR:OPEN',['EDITOR:OPEN'],null)).toHaveLength(1);
