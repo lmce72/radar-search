@@ -1,8 +1,9 @@
 import type {IndexAdapter, IndexDocument, IndexMetadata, IndexFile, IndexConfig, IndexSearchOptions, IndexSearchResponse, SearchHit} from './types.ts';
+import {pinyin as toPinyin} from 'pinyin-pro';
 import {clearTimer, setTimer, type TimerId} from '../shared/timers.ts';
 /* =============================================================================
  * searchIndexEngine.js — 倒排索引 + BM25 排序引擎 / Inverted index + BM25 engine
- * Version: 1.0
+ * Version: 1.1
  *
  * 用途 / Purpose:
  *   给 PrimeCore 搜索栏提供「一次建索引、每键只算分」的全文检索，取代原先每次按键
@@ -23,6 +24,11 @@ import {clearTimer, setTimer, type TimerId} from '../shared/timers.ts';
  *   3) 不落盘：索引只存内存，每次启动后台分块重建。In-memory only, rebuilt per session.
  *   4) 正文不驻留：文档表不保存 content，摘要由宿主对有展示的少数几篇再读一次。
  *      Full text is not retained; the host re-reads the few files it will display.
+ *   5) 拼音只索引文件名、别名和标题：正文拼音会让索引体积失控，且名称检索才是主要预期。
+ *      全拼与首字母走独立词条命名空间，权重低于原文精确命中。
+ *      Pinyin is indexed for filenames, aliases and headings only — body pinyin would blow up
+ *      the index, and name lookup is the main expectation. Full spellings and initials live in
+ *      a separate term namespace with lower weights than literal matches.
  *
  * 数据契约（只依赖注入的 adapter，不碰 Obsidian/DOM）/ Contract:
  *   adapter = {
@@ -60,7 +66,7 @@ export interface SearchEngineApi {
 export function createSearchIndexEngine() {
     "use strict";
 
-    const VERSION = "1.0";
+    const VERSION = "1.1";
 
     interface EngineVault { on(name: string, fn: (file: {path?: string}, oldPath?: string) => void): unknown; offref(ref: unknown): void }
     interface EngineApp { vault?: EngineVault }
@@ -71,10 +77,10 @@ export function createSearchIndexEngine() {
     type ProgressHandler = (progress: Progress) => void;
     interface Stats { buildMs: number; lastQueryMs: number; docs: number; terms: number; postings: number; fallback?: boolean }
     interface DeltaShard { fields: Map<string, FieldIndex>; docs: Map<string, IndexDocument> }
-    interface QueryTerm { type: 'cjkFirst' | 'bigram' | 'word' | 'cjkMulti'; key?: string | number; text: string; terms?: QueryTerm[] }
+    interface QueryTerm { type: 'cjkFirst' | 'bigram' | 'word' | 'cjkMulti' | 'pinyin' | 'pinyinInitial'; key?: string | number; text: string; terms?: QueryTerm[]; prefix?: boolean }
     type QueryGroup = QueryTerm[];
     interface TokenizeQueryResult { groups: QueryGroup[]; tokens: string[]; tags: string[]; raw: string; loose: boolean }
-    interface TokenizeIndexResult { words: Map<string, number>; bigrams: Map<number, number> | null }
+    interface TokenizeIndexResult { words: Map<string, number>; bigrams: Map<number, number> | null; derived?: Map<string, number> }
     interface FieldIndexOptions { wordKeys: string[]; bigramKeys: Uint32Array; termOffset: Uint32Array; postings: Uint32Array; df: Uint32Array; docLen: Uint32Array; sumLen: number; docCount: number }
 
     // ─── BM25+ 参数（与 MiniSearch 默认值一致）/ BM25+ params (MiniSearch defaults) ──
@@ -107,7 +113,7 @@ export function createSearchIndexEngine() {
     const BIG_FILE = 32 * 1024;       // 超此长度的正文按块 tokenize / chunk large notes
     const BIG_FILE_CHUNK = 32 * 1024;
     const DELTA_MAX_DOCS = 200;
-    const MAX_INDEX_TERMS=250000,MAX_INDEX_POSTINGS=1000000;
+    const MAX_INDEX_TERMS=250000,MAX_INDEX_POSTINGS=1000000,MAX_PINYIN_TERMS=120000;
     const TOKEN_SPLIT_RE = /[\s\p{P}\p{S}]+/u;
     // 围栏代码块：整体剔除（代码会显著撑大索引）
     const FENCED_CODE_RE = /(^|\n)[ \t]*(?:```|~~~)[\s\S]*?(?:\n[ \t]*(?:```|~~~)[^\n]*|$)/g;
@@ -116,6 +122,45 @@ export function createSearchIndexEngine() {
     const SUR_LO = 0xD800;
     const SUR_HI = 0xDFFF;
     const COMBINING_RE = /\p{M}/gu;
+
+    // ─── 拼音（只用于文件名、别名和标题）/ Pinyin for names, aliases and headings ───
+    // 用控制字符把拼音词条放进独立命名空间：普通词条的前缀区间不会与拼音词条相撞。
+    // Control-character prefixes keep pinyin terms in their own key namespace, so a normal
+    // prefix range can never collide with a pinyin term.
+    const PINYIN_PREFIX = "\u0001";
+    const PINYIN_INITIAL_PREFIX = "\u0002";
+    const PINYIN_TERM_WEIGHT = 0.7;
+    const PINYIN_PREFIX_WEIGHT = 0.45;
+    const PINYIN_INITIAL_WEIGHT = 0.35;
+    const PINYIN_MAX_VARIANTS = 3;
+    const PINYIN_FIELDS = ["basename", "aliases", "headings1", "headings2", "headings3"];
+    // 标准无声调拼音音节表，用于把连写拼音切成音节（搜索时做相邻音节配对）。
+    // Standard toneless syllable table used to segment run-on pinyin into syllables.
+    const PINYIN_SYLLABLES = new Set(`a ai an ang ao
+ba bai ban bang bao bei ben beng bi bian biao bie bin bing bo bu
+ca cai can cang cao ce cen ceng cha chai chan chang chao che chen cheng chi chong chou chu chua chuai chuan chuang chui chun chuo ci cong cou cu cuan cui cun cuo
+da dai dan dang dao de dei den deng di dia dian diao die ding diu dong dou du duan dui dun duo
+e ei en eng er
+fa fan fang fei fen feng fo fou fu
+ga gai gan gang gao ge gei gen geng gong gou gu gua guai guan guang gui gun guo
+ha hai han hang hao he hei hen heng hm hng hong hou hu hua huai huan huang hui hun huo
+ji jia jian jiang jiao jie jin jing jiong jiu ju juan jue jun
+ka kai kan kang kao ke kei ken keng kong kou ku kua kuai kuan kuang kui kun kuo
+la lai lan lang lao le lei leng li lia lian liang liao lie lin ling liu lo long lou lu luan lue lun luo lv lve
+m ma mai man mang mao me mei men meng mi mian miao mie min ming miu mo mou mu
+n na nai nan nang nao ne nei nen neng ng ni nian niang niao nie nin ning niu nong nou nu nuan nue nun nuo nv nve
+o ou
+pa pai pan pang pao pei pen peng pi pian piao pie pin ping po pou pu
+qi qia qian qiang qiao qie qin qing qiong qiu qu quan que qun
+ran rang rao re ren reng ri rong rou ru rua ruan rui run ruo
+sa sai san sang sao se sen seng sha shai shan shang shao she shei shen sheng shi shou shu shua shuai shuan shuang shui shun shuo si song sou su suan sui sun suo
+ta tai tan tang tao te teng ti tian tiao tie ting tong tou tu tuan tui tun tuo
+wa wai wan wang wei wen weng wo wu
+xi xia xian xiang xiao xie xin xing xiong xiu xu xuan xue xun
+ya yan yang yao ye yi yin ying yo yong you yu yuan yue yun
+za zai zan zang zao ze zei zen zeng zha zhai zhan zhang zhao zhe zhei zhen zheng zhi zhong zhou zhu zhua zhuai zhuan zhuang zhui zhun zhuo zi zong zou zu zuan zui zun zuo`.split(/\s+/).filter(Boolean));
+    const PINYIN_PREFIXES = new Set<string>();
+    for (const syllable of PINYIN_SYLLABLES) for (let i = 1; i <= syllable.length; i++) PINYIN_PREFIXES.add(syllable.slice(0, i));
 
     // ─── 小工具 / Utilities ───────────────────────────────────────────────────
     function isCJKChar(code: number): boolean {
@@ -128,11 +173,122 @@ export function createSearchIndexEngine() {
         for (let i = 0; i < s.length; i++) if (isCJKChar(s.charCodeAt(i))) return true;
         return false;
     }
+    /** Split one token into CJK / non-CJK runs, preserving order.
+     * 把一个 token 按 CJK 与非 CJK 连续段切开，保持原有顺序。 */
+    function* scriptRuns(token: string): Generator<{cjk: boolean; text: string}, void, unknown> {
+        if (!token) return;
+        let start = 0, cjk = isCJKChar(token.charCodeAt(0));
+        for (let i = 1; i <= token.length; i++) {
+            const next = i < token.length ? isCJKChar(token.charCodeAt(i)) : cjk;
+            if (i === token.length || next !== cjk) {
+                yield { cjk, text: token.slice(start, i) };
+                start = i; cjk = next;
+            }
+        }
+    }
+    /** Preserve Latin/numeric runs embedded in CJK text, using one boundary rule on both sides.
+     * 中日韩混合文本中的拉丁字母和数字连续段，索引与查询共用相同边界。 */
+    function* mixedScriptTerms(token:string):Generator<string,void,unknown> {
+        let start=0;
+        for(let i=0;i<token.length;i++)if(isCJKChar(token.charCodeAt(i))){
+            if(i>start)yield token.slice(start,i);
+            yield token[i];start=i+1;
+        }
+        if(start<token.length)yield token.slice(start);
+    }
     // 打包中文 bigram：两个 UTF-16 码元 → 32 位无符号整数
     function packBigram(c1: number, c2: number): number { return (((c1 << 16) | c2) >>> 0); }
     function normalizeText(text: string): string {
-        return String(text).normalize("NFD").replace(COMBINING_RE, "").normalize("NFC").toLowerCase();
+        // NFKC 先把全角字母/数字折成 ASCII（２０２６ → 2026），再把拼音的 ü 统一写成 v
+        // （nv/lv 是中文输入法的通行拼写），最后做重音折叠。
+        // NFKC folds full-width letters/digits to ASCII, then ü becomes v (the common IME
+        // spelling for nv/lv), before accent folding.
+        return String(text).normalize("NFKC").replace(/[üÜǖǘǚǜ]/g, "v").normalize("NFD").replace(COMBINING_RE, "").normalize("NFC").toLowerCase();
     }
+    /** One pinyin item per UTF-16 code unit, aligned with `tok.length`.
+     * 每个 UTF-16 码元一个拼音项，与 `tok.length` 对齐；无法对齐时返回 null。 */
+    function tokenPinyin(tok: string): Array<{cjk: boolean; syllable: string}> | null {
+        let raw: string[];
+        try { raw = toPinyin(tok, {toneType: "none", type: "array"}); }
+        catch { return null; }
+        if (!Array.isArray(raw) || raw.length !== tok.length) return null;
+        return raw.map((item, i) => ({cjk: isCJKChar(tok.charCodeAt(i)), syllable: normalizeText(item)}));
+    }
+    // 单字多音读音缓存：建索引时只对唯一汉字调用 / cache alternate readings per character
+    const pinyinReadingsCache = new Map<string, string[]>();
+    function pinyinReadingsOf(char: string): string[] {
+        const cached = pinyinReadingsCache.get(char);
+        if (cached) return cached;
+        let readings: string[] = [];
+        try {
+            const raw = toPinyin(char, {toneType: "none", type: "array", multiple: true});
+            if (Array.isArray(raw)) readings = [...new Set(raw.map(item => normalizeText(item)).filter(item => /^[a-z]+$/.test(item)))].slice(0, 2);
+        } catch { /* 生僻字缺少读音时跳过 / skip characters without a reading */ }
+        pinyinReadingsCache.set(char, readings);
+        return readings;
+    }
+    /** Add pinyin terms for one CJK-bearing token: per-character syllables, adjacent full
+     *  syllable pairs and adjacent initial pairs. Pairs give phrase adjacency; unigrams make
+     *  single-character queries work. / 逐字全拼、相邻全拼对与相邻首字母对。 */
+    function addPinyinTerms(tok: string, out: Map<string, number>): void {
+        const parts = tokenPinyin(tok);
+        if (!parts) return;
+        const bump = (key: string) => { out.set(key, (out.get(key) || 0) + 1); };
+        for (let i = 0; i < parts.length; i++) {
+            const a = parts[i];
+            if (!a.cjk || !/^[a-z]+$/.test(a.syllable)) continue;
+            bump(PINYIN_PREFIX + a.syllable);
+            for (const alt of pinyinReadingsOf(tok[i])) if (alt !== a.syllable) bump(PINYIN_PREFIX + alt);
+            const b = parts[i + 1];
+            if (b && b.cjk && /^[a-z]+$/.test(b.syllable)) {
+                bump(PINYIN_PREFIX + a.syllable + b.syllable);
+                bump(PINYIN_INITIAL_PREFIX + a.syllable[0] + b.syllable[0]);
+            }
+        }
+    }
+    /** Segment run-on pinyin into complete syllables, plus a trailing incomplete prefix.
+     * 把连写拼音切成完整音节，并识别末尾尚未打完的音节前缀。 */
+    function segmentPinyin(token: string): {complete: string[][]; partial: {syllables: string[]; rest: string} | null} {
+        const complete: string[][] = [];
+        const path: string[] = [];
+        const seen = new Set<string>();
+        const walk = (pos: number) => {
+            if (complete.length >= PINYIN_MAX_VARIANTS) return;
+            if (pos === token.length) {
+                const key = path.join("\u0000");
+                if (!seen.has(key)) { seen.add(key); complete.push(path.slice()); }
+                return;
+            }
+            for (let len = Math.min(6, token.length - pos); len >= 1; len--) {
+                const syllable = token.slice(pos, pos + len);
+                if (!PINYIN_SYLLABLES.has(syllable)) continue;
+                path.push(syllable); walk(pos + len); path.pop();
+                if (complete.length >= PINYIN_MAX_VARIANTS) return;
+            }
+        };
+        walk(0);
+        let partial: {syllables: string[]; rest: string} | null = null;
+        if (!complete.length) {
+            const path2: string[] = [];
+            const walk2 = (pos: number): boolean => {
+                for (let len = Math.min(6, token.length - pos); len >= 1; len--) {
+                    const part = token.slice(pos, pos + len);
+                    if (PINYIN_SYLLABLES.has(part)) {
+                        path2.push(part);
+                        if (walk2(pos + len)) return true;
+                        path2.pop();
+                    } else if (pos + len === token.length && PINYIN_PREFIXES.has(part)) {
+                        partial = {syllables: path2.slice(), rest: part};
+                        return true;
+                    }
+                }
+                return false;
+            };
+            walk2(0);
+        }
+        return {complete, partial};
+    }
+
     function now() {
         return (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
     }
@@ -218,6 +374,7 @@ export function createSearchIndexEngine() {
   declare _biPool: PostingPool;
   declare docLen: Uint32Array;
   declare sumLen: number;
+  declare _derivedCount: number;
 
         constructor(docCount: number) {
             this._wordIds = new Map();
@@ -228,11 +385,16 @@ export function createSearchIndexEngine() {
             this._biPool = new PostingPool();
             this.docLen = new Uint32Array(docCount || 0);
             this.sumLen = 0;
+            this._derivedCount = 0;
         }
 
         wordIdOf(key: string): number {
             let id = this._wordIds.get(key);
-            if (id === undefined) { id = this._wordKeys.length; this._wordIds.set(key, id); this._wordKeys.push(key); }
+            if (id === undefined) {
+                id = this._wordKeys.length; this._wordIds.set(key, id); this._wordKeys.push(key);
+                const first = key.charCodeAt(0);
+                if (first === PINYIN_PREFIX.charCodeAt(0) || first === PINYIN_INITIAL_PREFIX.charCodeAt(0)) this._derivedCount++;
+            }
             return id;
         }
         bigramIdOf(key: number): number {
@@ -246,6 +408,10 @@ export function createSearchIndexEngine() {
 
         get termCount(){return this._wordKeys.length+this._biKeys.length;}
         get postingCount(){return this._wordPool._pDoc.n+this._biPool._pDoc.n;}
+        /** 派生拼音词条数：用独立预算，避免拼音把主体索引挤到降级。
+         *  Derived pinyin term count; it has its own budget so pinyin cannot push the main
+         *  index over the fallback threshold. O(1): incremented when a term id is first created. */
+        get derivedTermCount(){ return this._derivedCount; }
         /** 冻结：词表排序 + posting 压紧成扁平数组 / sort dictionaries, compact postings */
         freeze() {
             const wordCount = this._wordKeys.length;
@@ -409,7 +575,7 @@ export function createSearchIndexEngine() {
             this._debug = false;
             this._app = null;
             this._adapter = null;
-            this._cfg = { enabled: true, content: true, bigrams: true, debug: false };
+            this._cfg = { enabled: true, content: true, bigrams: true, pinyin: true, debug: false };
 
             this._state = "idle";        // idle | building | ready | degraded
             this._progress = { done: 0, total: 0, ratio: 0, phase: "idle" };
@@ -550,14 +716,18 @@ export function createSearchIndexEngine() {
 
         // ── 分词 / tokenization ──────────────────────────────────────────────
         /**
-         * 索引侧分词 → { words: Map<string,tf>, bigrams: Map<number,tf> }
+         * 索引侧分词 → { words, bigrams, derived }
          * 中文保留单字及可选 bigram，避免漏掉词尾和独立字；拉丁词条整词收录。
+         * 拼音词条单列在 derived 中：它们参与检索，但不计入 BM25 的字段长度（派生词不是原文长度）。
          * CJK unigrams cover terminal/isolated characters; optional bigrams rank phrases.
+         * Pinyin terms live in `derived`, so they are searchable without inflating the BM25
+         * field length — a transliteration is not text the author wrote.
          */
-        _tokenizeForIndex(text: string, useBigrams: boolean): TokenizeIndexResult {
+        _tokenizeForIndex(text: string, useBigrams: boolean, usePinyin = false): TokenizeIndexResult {
             const words = new Map<string, number>();
             const bigrams: Map<number, number> | null = useBigrams ? new Map<number, number>() : null;
-            if (!text) return { words, bigrams };
+            const derived: Map<string, number> | null = usePinyin ? new Map<string, number>() : null;
+            if (!text) return { words, bigrams, derived: derived || undefined };
 
             if(text.length>4*1024*1024)throw new Error('Index field exceeds temporary memory budget');
             let t = String(text);
@@ -567,15 +737,19 @@ export function createSearchIndexEngine() {
 
             const parts = t.split(TOKEN_SPLIT_RE);
             for (let i = 0; i < parts.length; i++) {
-                if(words.size+(bigrams?.size||0)>MAX_INDEX_TERMS)throw new Error('Index vocabulary exceeds memory budget');
+                if(words.size+(bigrams?.size||0)+(derived?.size||0)>MAX_INDEX_TERMS)throw new Error('Index vocabulary exceeds memory budget');
                 const tok = parts[i];
                 if (!tok) continue;
                 if (hasCJK(tok)) {
-                    for(const character of tok)if(isCJKChar(character.charCodeAt(0)))words.set(character,(words.get(character)||0)+1);
+                    for(const term of mixedScriptTerms(tok))if(term.length<=MAX_TOKEN_CHARS)words.set(term,(words.get(term)||0)+1);
+                    if (derived) addPinyinTerms(tok, derived);
                     if (!bigrams) continue;
+                    // 只对相邻的两个 CJK 码元建 bigram：跨拉丁/数字的 bigram（如「文s」）是噪声，
+                    // 查询侧也按同一规则生成。Only adjacent CJK code units form a bigram; pairs
+                    // crossing Latin/digits are noise, and queries use the same rule.
                     for (let k = 0; k + 1 < tok.length; k++) {
                         const c1 = tok.charCodeAt(k), c2 = tok.charCodeAt(k + 1);
-                        if (isSurrogate(c1) || isSurrogate(c2)) continue;
+                        if (!isCJKChar(c1) || !isCJKChar(c2) || isSurrogate(c1) || isSurrogate(c2)) continue;
                         const key = packBigram(c1, c2);
                         bigrams.set(key, (bigrams.get(key) || 0) + 1);
                     }
@@ -583,19 +757,16 @@ export function createSearchIndexEngine() {
                     words.set(tok, (words.get(tok) || 0) + 1);
                 }
             }
-            return { words, bigrams };
+            return { words, bigrams, derived: derived || undefined };
         }
 
         /**
          * 查询侧分词 → 组（组内 AND、组间 OR）
-         * 组A = 标点/空格切词；组C = 组A 再按连字符切分（两者都保留，与 Omnisearch 一致）。
-         * #标签 从原文先行提取（'#' 属标点，切词后会丢失）。
-         * loose=true 时改为宽松模式：中文 bigram 各自成组（组间 OR），用于严格模式零命中时的
-         * 召回兜底 —— 中文短语要求「逐字相邻」，用户把多个词连写（如「日记系统」）时严格模式
-         * 会因「记系」这一不存在的 bigram 而全空。Queries are AND inside a group and OR across
-         * groups. In loose mode each CJK bigram becomes its own group, which backs the recall
-         * fallback: a CJK phrase demands character adjacency, so a run-on multi-word query
-         * ("日记系统") would otherwise return nothing because "记系" never occurs.
+         * 严格模式为每个 token 生成多种解释：原文词、连写拼音、首字母；解释之间 OR，
+         * 解释内部 AND。宽松模式仍用于中文召回兜底：中文 bigram 各自成组（组间 OR）。
+         * Strict mode produces alternative interpretations per token (literal word, run-on
+         * pinyin, initials): OR across interpretations, AND inside each. Loose mode remains the
+         * CJK recall fallback where each CJK bigram becomes its own OR group.
          */
         _tokenizeQuery(raw: string, useBigrams: boolean, loose: boolean): TokenizeQueryResult {
             const rawStr = raw == null ? "" : raw;
@@ -606,40 +777,137 @@ export function createSearchIndexEngine() {
 
             const norm = normalizeText(rawStr).trim();
             if (!norm) return { groups: [], tokens: [], tags, raw: norm, loose: !!loose };
+            const usePinyin = this._cfg.pinyin !== false;
 
-            const termFor = (tok: string): QueryTerm | null => {
-                if (!tok) return null;
-                if (hasCJK(tok)) {
-                    if (tok.length === 1) return { type: "word", key:tok,text:tok };
-                    if(!useBigrams)return {type:'cjkMulti',text:tok,terms:Array.from(tok).map(character=>({type:'word',key:character,text:character}))};
-                    const list: QueryTerm[] = [];
-                    for (let k = 0; k + 1 < tok.length; k++) {
-                        const c1 = tok.charCodeAt(k), c2 = tok.charCodeAt(k + 1);
-                        if (isSurrogate(c1) || isSurrogate(c2)) continue;
-                        list.push({ type: "bigram", key: packBigram(c1, c2), text: tok });
+            /** 单个 token → CJK 短语词条 + 拉丁/数字词条（一个 AND 组的原始材料）。
+             *  CJK 短语在启用 bigram 时要求相邻两字；关闭时退化为逐字 AND。 */
+            const splitTerms = (tok: string): { cjk: QueryTerm[]; latin: QueryTerm[] } => {
+                const cjk: QueryTerm[] = [], latin: QueryTerm[] = [];
+                for (const run of scriptRuns(tok)) {
+                    if (run.cjk) {
+                        if (run.text.length === 1) { cjk.push({type:"word", key:run.text, text:tok}); continue; }
+                        if (useBigrams) {
+                            for (let k = 0; k + 1 < run.text.length; k++) {
+                                const c1 = run.text.charCodeAt(k), c2 = run.text.charCodeAt(k + 1);
+                                if (!isCJKChar(c1) || !isCJKChar(c2) || isSurrogate(c1) || isSurrogate(c2)) continue;
+                                cjk.push({type:"bigram", key:packBigram(c1, c2), text:tok});
+                            }
+                        } else {
+                            for (const ch of run.text) if (!isSurrogate(ch.charCodeAt(0))) cjk.push({type:"word", key:ch, text:tok});
+                        }
+                    } else {
+                        // 与索引侧一致：一个非 CJK 连续段就是一个词，不按数字再切（否则
+                        // abc123def 会被拆成三个必须同时出现的词）。与索引同一规则。
+                        // Match the index: one non-CJK run is one word; splitting on digits
+                        // would require abc + 123 + def to all exist separately.
+                        if (run.text.length <= MAX_TOKEN_CHARS) latin.push({type:"word", key:run.text, text:tok});
                     }
-                    return list.length ? { type: "cjkMulti", terms: list, text: tok } : null;
                 }
-                return tok.length <= MAX_TOKEN_CHARS ? { type: "word", key: tok, text: tok } : null;
+                return {cjk, latin};
             };
 
-            /** 严格：token 集整体一个 AND 组；宽松：拉丁词合成一个 AND 组，中文 bigram 各自成组 */
-            const groupsFor = (tokens: string[]): QueryGroup[] => {
-                const all: QueryTerm[] = [], latin: QueryTerm[] = [], cjkSingletons: QueryTerm[][] = [];
-                for (const tok of tokens) {
-                    const t = termFor(tok);
-                    if (!t) continue;
-                    if (t.type === "cjkMulti") {
-                        for (const one of t.terms) { all.push(one); cjkSingletons.push([one]); }
-                    } else {
-                        all.push(t);
-                        if (t.type === "word") latin.push(t); else cjkSingletons.push([t]);
+            /** 拼音解释：完整音节两两配对优先，末尾残音用前缀，纯辅音首字母兜底。
+             *  Pinyin interpretations: adjacent syllable pairs first, a trailing partial as a
+             *  prefix, and initial pairs only for consonant-only tokens without a syllable
+             *  reading (so English words like "test" never turn into initials). */
+            const pinyinVariants = (tok: string): QueryTerm[][] => {
+                if (!usePinyin || tok.length < 2 || !/^[a-z]+$/.test(tok)) return [];
+                const out: QueryTerm[][] = [];
+                const {complete, partial} = segmentPinyin(tok);
+                for (const seg of complete) {
+                    if (seg.length === 1) out.push([{type:"pinyin", key:seg[0], text:tok, prefix:true}]);
+                    else {
+                        const terms: QueryTerm[] = [];
+                        for (let i = 0; i + 1 < seg.length; i++) terms.push({type:"pinyin", key:seg[i] + seg[i+1], text:tok});
+                        if (terms.length) out.push(terms);
                     }
                 }
-                if (!loose) return all.length ? [all] : [];
+                if (partial) {
+                    const {syllables, rest} = partial;
+                    const terms: QueryTerm[] = [];
+                    for (let i = 0; i + 1 < syllables.length; i++) terms.push({type:"pinyin", key:syllables[i] + syllables[i+1], text:tok});
+                    const key = syllables.length ? syllables[syllables.length-1] + rest : rest;
+                    terms.push({type:"pinyin", key, text:tok, prefix:true});
+                    // 打字过程中保留「已完整音节」的宽解释，让 中文 在输入 zhongwens 时仍可见。
+                    // Keep the complete-syllable reading while typing so 中文 stays visible for
+                    // "zhongwens" before the next syllable is finished.
+                    if (syllables.length >= 2) {
+                        const broad: QueryTerm[] = [];
+                        for (let i = 0; i + 1 < syllables.length; i++) broad.push({type:"pinyin", key:syllables[i] + syllables[i+1], text:tok});
+                        out.push(broad);
+                    }
+                    out.push(terms);
+                }
+                if (!complete.length && !partial && tok.length <= 6 && /^[bcdfghjklmnpqrstvwxyz]+$/.test(tok)) {
+                    const initials: QueryTerm[] = [];
+                    for (let i = 0; i + 1 < tok.length; i++) initials.push({type:"pinyinInitial", key:tok[i] + tok[i+1], text:tok});
+                    if (initials.length) out.push(initials);
+                }
+                const seen = new Set<string>(), unique: QueryTerm[][] = [];
+                for (const terms of out) {
+                    if (!terms.length || terms.length > 31) continue;
+                    const key = terms.map(term => term.type + ":" + term.key).join("|");
+                    if (seen.has(key)) continue;
+                    seen.add(key); unique.push(terms);
+                    if (unique.length >= PINYIN_MAX_VARIANTS) break;
+                }
+                return unique;
+            };
+
+            /** 单个 token 的所有解释；解释之间 OR。 */
+            const variantsFor = (tok: string): QueryTerm[][] => {
+                if (!tok) return [];
+                if (!hasCJK(tok)) {
+                    const out: QueryTerm[][] = [];
+                    if (tok.length <= MAX_TOKEN_CHARS) out.push([{type:"word", key:tok, text:tok}]);
+                    out.push(...pinyinVariants(tok));
+                    // 数字与拼音连写（2026nian）按「数字词 + 拼音词」解释；整词解释仍在上面。
+                    // Run-on digits + pinyin ("2026nian") gets a digits + pinyin interpretation;
+                    // the whole-token literal interpretation above remains available.
+                    const alnum = /^(\d+)([a-z]+)$/.exec(tok) || /^([a-z]+)(\d+)$/.exec(tok);
+                    if (alnum) {
+                        const digits = /^\d/.test(tok) ? alnum[1] : alnum[2];
+                        const letters = /^\d/.test(tok) ? alnum[2] : alnum[1];
+                        const py = pinyinVariants(letters);
+                        if (py.length) out.push([{type:"word", key:digits, text:tok}, ...py[0]]);
+                    }
+                    return out;
+                }
+                const {cjk, latin} = splitTerms(tok);
+                const all = [...cjk, ...latin];
+                return all.length ? [all] : [];
+            };
+
+            /** 严格：token 解释的组合（组间 OR）；宽松：拉丁词合成一组，中文 bigram 各自成组。 */
+            const groupsFor = (tokens: string[]): QueryGroup[] => {
+                if (!loose) {
+                    // 解释之间 OR，解释内部 AND；组合数设上限，避免多 token 查询指数膨胀。
+                    // OR across interpretations, AND inside each; cap the cross-product.
+                    let combos: QueryTerm[][] = [[]];
+                    for (const tok of tokens) {
+                        const variants = variantsFor(tok);
+                        if (!variants.length) continue;
+                        const next: QueryTerm[][] = [];
+                        for (const combo of combos) {
+                            for (const variant of variants) {
+                                next.push([...combo, ...variant]);
+                                if (next.length >= 16) break;
+                            }
+                            if (next.length >= 16) break;
+                        }
+                        combos = next;
+                    }
+                    return combos.filter(combo => combo.length && combo.length <= 31);
+                }
+                const latin: QueryTerm[] = [], singletons: QueryTerm[][] = [];
+                for (const tok of tokens) {
+                    const {cjk, latin: words} = splitTerms(tok);
+                    latin.push(...words);
+                    for (const term of cjk) singletons.push([term]);
+                }
                 const out: QueryGroup[] = [];
                 if (latin.length) out.push(latin);
-                for (const g of cjkSingletons) out.push(g);
+                out.push(...singletons);
                 return out;
             };
 
@@ -720,11 +988,15 @@ export function createSearchIndexEngine() {
          * length normalisation depends on it (using occurrences shifted every score by ~3%).
          * Term frequencies still record true occurrence counts.
          */
-        _flushTokens(builders: Record<string, FieldBuilder>, docId: number, field: string, words: Map<string, number>, bigrams: Map<number, number> | null) {
+        _flushTokens(builders: Record<string, FieldBuilder>, docId: number, field: string, words: Map<string, number>, bigrams: Map<number, number> | null, derived?: Map<string, number>) {
             const b = builders[field];
             if (!b) return;
+            // 派生的拼音词条参与检索，但不计入字段长度：它们不是作者写下的原文。
+            // Derived pinyin terms are searchable but excluded from field length — they are
+            // not text the author wrote.
             const len = words.size + (bigrams ? bigrams.size : 0);
             for (const [key, tf] of words) b.addWord(key, docId, tf);
+            if (derived) for (const [key, tf] of derived) b.addWord(key, docId, tf);
             if (bigrams) for (const [key, tf] of bigrams) b.addBigram(key, docId, tf);
             if (len) b.addLength(docId, len);
         }
@@ -738,8 +1010,12 @@ export function createSearchIndexEngine() {
                 // Attachment extensions are searchable names, not body content.
                 // 附件后缀属于可搜索文件名；原始 basename 和正文索引保持各自语义。
                 if (!text) continue;
-                const t = this._tokenizeForIndex(text, useBigrams);
-                this._flushTokens(builders, docId, field, t.words, t.bigrams);
+                // 拼音只进名称类字段；正文拼音会让索引体积失控，也不是用户的主要预期。
+                // Pinyin is limited to name-like fields; body pinyin would explode the index and
+                // is not what users expect from a name search.
+                const usePinyin = this._cfg.pinyin !== false && PINYIN_FIELDS.indexOf(field) !== -1;
+                const t = this._tokenizeForIndex(text, useBigrams, usePinyin);
+                this._flushTokens(builders, docId, field, t.words, t.bigrams, t.derived);
             }
         }
 
@@ -763,8 +1039,13 @@ export function createSearchIndexEngine() {
             catch(error){this._warn(`isExcluded 抛错 ${path}:`,error);return false;}
         }
         _checkBudget(builders:Record<string,FieldBuilder>):void {
-            let terms=0,postings=0;for(const builder of Object.values(builders)){terms+=builder.termCount;postings+=builder.postingCount;}
-            if(terms>MAX_INDEX_TERMS||postings>MAX_INDEX_POSTINGS)throw new Error('Index memory budget exceeded; using bounded live search');
+            let terms=0,postings=0,derived=0;
+            for(const builder of Object.values(builders)){terms+=builder.termCount;postings+=builder.postingCount;derived+=builder.derivedTermCount;}
+            // 拼音词条使用独立上限：达到上限说明名称类字段异常庞大，让索引降级比让主体词表
+            // 被拼音挤爆更安全；主体词表仍按原预算计算。
+            // Pinyin has its own cap; if name-like fields are pathologically large, degrading is
+            // safer than letting transliterations consume the main vocabulary budget.
+            if(terms-derived>MAX_INDEX_TERMS||derived>MAX_PINYIN_TERMS||postings>MAX_INDEX_POSTINGS)throw new Error('Index memory budget exceeded; using bounded live search');
         }
         _degrade(error:unknown):void {
             this._buildToken++;clearTimer(this._rebuildTimer);this._rebuildTimer=null;this._reindexQueue.clear();
@@ -1094,6 +1375,25 @@ export function createSearchIndexEngine() {
             } else if (term.type === "bigram") {
                 const idx = fi.lookupBigram(term.key as number);
                 if (idx >= 0) out.push({ termIndex: idx, weight: 1 });
+            } else if (term.type === "pinyin") {
+                // 拼音词条在独立命名空间里，按全拼（或末尾残音前缀）展开。
+                // Pinyin terms live in their own namespace; match the full spelling or a
+                // trailing partial prefix.
+                const key = PINYIN_PREFIX + (term.key as string);
+                const exact = fi.lookupWord(key);
+                if (exact >= 0) out.push({ termIndex: exact, weight: PINYIN_TERM_WEIGHT });
+                if (term.prefix) {
+                    const [from, to] = fi.prefixRange(key);
+                    const cap = Math.min(to, from + MAX_PREFIX_TERMS);
+                    for (let i = from; i < cap; i++) {
+                        if (i === exact) continue;
+                        const extra = fi.wordKeys[i].length - key.length;
+                        out.push({ termIndex: i, weight: PINYIN_PREFIX_WEIGHT * key.length / (key.length + 0.3 * Math.max(0, extra)) });
+                    }
+                }
+            } else if (term.type === "pinyinInitial") {
+                const idx = fi.lookupWord(PINYIN_INITIAL_PREFIX + (term.key as string));
+                if (idx >= 0) out.push({ termIndex: idx, weight: PINYIN_INITIAL_WEIGHT });
             } else if (term.type === "cjkFirst") {
                 const [from, to] = fi.bigramFirstCodeRange(term.key as number);
                 const cap = Math.min(to, from + MAX_PREFIX_TERMS);
@@ -1135,9 +1435,11 @@ export function createSearchIndexEngine() {
 
         /**
          * 同步查询（纯计算、无 I/O）/ synchronous, I/O-free search.
-         * 严格模式零命中且查询含中文时，用宽松模式（中文 bigram 各自成组）再试一次作为召回兜底。
-         * When the strict pass finds nothing and the query contains CJK, one loose pass runs as a
-         * recall fallback (each CJK bigram becomes its own OR group).
+         * 严格模式零命中且查询含中文时，先降级为「逐字 AND」（允许字不全部相邻），仍有零命中
+         * 才用宽松模式（中文 bigram 各自成组）。逐字 AND 比 bigram OR 精确得多。
+         * When the strict pass finds nothing and the query contains CJK, one character-AND pass
+         * runs first (all characters must appear, adjacency optional); only if that is empty does
+         * the loose bigram-OR pass run. Character-AND is far more precise than OR-ing bigrams.
          * @returns {{ready:boolean, results:Array, queryMs?:number, fallback?:boolean}}
          */
         search(rawQuery:string, opts:IndexSearchOptions={}):IndexSearchResponse {
@@ -1157,11 +1459,19 @@ export function createSearchIndexEngine() {
             let results = accepted(this._collect(q, prefixEnabled));
             let fallback = false;
             if (!results.length && o.looseFallback !== false && q.tokens.some(hasCJK)) {
-                const qLoose = this._tokenizeQuery(rawQuery, useBigrams, true);
-                if (qLoose.groups.length) {
-                    results = accepted(this._collect(qLoose, prefixEnabled));
-                    fallback = results.length > 0;
+                // 第一层兜底：逐字 AND（bigram 未命中时仍要求全部汉字出现）。
+                // First fallback: character AND — every character must appear, adjacency optional.
+                if (useBigrams) {
+                    const qChars = this._tokenizeQuery(rawQuery, false, false);
+                    if (qChars.groups.length) results = accepted(this._collect(qChars, prefixEnabled));
                 }
+                // 第二层兜底：中文 bigram 各自成组（组间 OR），只在逐字 AND 也为空时使用。
+                // Second fallback: each CJK bigram becomes its own OR group.
+                if (!results.length) {
+                    const qLoose = this._tokenizeQuery(rawQuery, useBigrams, true);
+                    if (qLoose.groups.length) results = accepted(this._collect(qLoose, prefixEnabled));
+                }
+                fallback = results.length > 0;
             }
             if (!results.length) return { ready: true, results: [], queryMs: Math.round((now() - t0) * 100) / 100, total: 0 };
 

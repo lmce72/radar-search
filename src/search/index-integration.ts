@@ -15,7 +15,7 @@ export const withIndexIntegration = <T extends SearchBarCtor>(Base: T) => class 
 _indexEngine() {
             const eng = this.plugin.indexEngine;
             if (!eng) return null;
-            const cfg: IndexSettings = (this.cfg && this.cfg.searchIndex) || {enabled:true,content:true,bigrams:true,debug:false};
+            const cfg: IndexSettings = (this.cfg && this.cfg.searchIndex) || {enabled:true,content:true,bigrams:true,pinyin:true,debug:false};
             if (cfg.enabled === false) return null;
             return eng;
         }

@@ -41,7 +41,7 @@ test('invalid rows are blocked and draft changes never mutate saved settings',()
   paths.rows[1].value='Archive';expect(()=>paths.collect()).toThrow('重复');
 });
 test('boolean editor is limited to the active index model',()=>{
-  expect(booleanFields('searchIndex',{})).toHaveLength(4);
+  expect(booleanFields('searchIndex',{})).toHaveLength(5);
   expect(()=>booleanFields('resultGroupState',{})).toThrow('未知开关模型');
 });
 test('consolidated settings keep every current field reachable exactly once',()=>{

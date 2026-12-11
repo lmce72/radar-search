@@ -69,6 +69,7 @@ export const INDEX_FIELDS: Array<{key:string;label:string;description:string;def
   {key:'enabled',label:'启用搜索索引',description:'在后台建立索引，减少逐次扫描文件。',default:true},
   {key:'content',label:'索引笔记正文',description:'将 Markdown 正文纳入全文索引。',default:true},
   {key:'bigrams',label:'中文双字索引',description:'改善中文和其他 CJK 文字的搜索召回。',default:true},
+  {key:'pinyin',label:'中文拼音索引',description:'用全拼或首字母搜索文件名、别名和标题，例如 zhongwen、zw。',default:true},
   {key:'debug',label:'索引调试日志',description:'排查索引问题时开启。',default:false}
 ];
 export function booleanFields(key: string, _value: unknown): typeof INDEX_FIELDS {

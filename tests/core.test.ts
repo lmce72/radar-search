@@ -171,7 +171,7 @@ test('settings load only plugin data and save serially',async()=>{
   const plugin={loadData:async()=>({defaultMode:'web',searchIndex:{content:false}}),saveData:async data=>{await Promise.resolve();snapshots.push(data);},report:()=>{}};
   const store=new SettingsStore(plugin);await store.load();
   expect(store.settings.defaultMode).toBe('web');
-  expect(store.settings.searchIndex).toEqual({enabled:true,content:false,bigrams:true,debug:false});
+  expect(store.settings.searchIndex).toEqual({enabled:true,content:false,bigrams:true,pinyin:true,debug:false});
   await Promise.all([store.update('historyPageSize',20),store.update('dropdownPageSize',30)]);
   expect(snapshots.at(-1).historyPageSize).toBe(20);expect(snapshots.at(-1).dropdownPageSize).toBe(30);
 });

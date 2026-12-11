@@ -8,7 +8,7 @@
 
 Radar Search is a universal search plugin for Obsidian. It searches note names, full text, tags, properties, bookmarks, internal and external links, commands, and the web from one place. Open a floating search for a quick lookup, keep a search page open while you explore, or embed a search bar in a note. The plugin UI is currently in Chinese; see the [English guide](docs/README.en.md) for labels and details.
 
-- Search notes by name or content, including Chinese/CJK text. Click a text excerpt to jump to the matching location.
+- Search notes by name or content, including Chinese/CJK text. Type full pinyin or initials to find Chinese filenames, aliases, and headings. Click a text excerpt to jump to the matching location.
 - Browse results by category, sort them, and temporarily exclude a note or any parent folder. Filters can be saved as presets.
 - Search commands and the web, with configurable engines, sources, and an external-browser or Web viewer target.
 - Works on desktop and mobile; no Dataview, Iconize, or other plugin is required.
@@ -21,7 +21,7 @@ Radar Search 适合经常在笔记、命令和浏览器之间切换的人。按�
 
 ## 能做什么
 
-- **搜笔记，也搜正文**：查找文件名、正文、标签、属性、书签、内链和外链；支持中文检索。正文摘要可点击跳转到对应匹配处。每个内容摘要块在“第 n 行”左侧显示强调色序号。
+- **搜笔记，也搜正文**：查找文件名、正文、标签、属性、书签、内链和外链；支持中文检索，也可用拼音全拼或首字母查找中文文件名、别名和标题。正文摘要可点击跳转到对应匹配处。每个内容摘要块在“第 n 行”左侧显示强调色序号。
 - **按类别浏览**：结果顶栏切换类别，选中项有高亮下划线；没有匹配的类别会置灰。
 - **少看无关结果**：临时排除当前笔记或任意一级父目录，或把过滤条件保存成预设，下次直接用。
 - **保持搜索现场**：将浮动搜索转到搜索页时，保留关键词、类别、过滤和排序。
@@ -149,6 +149,7 @@ Web 引擎支持多选，点击引擎芯片切换选中状态。单选时搜索�
 
 - 设置保存在插件目录的 `data.json`，搜索历史保存在 `history/`。
 - 正文索引只在内存中建立；大量笔记首次搜索时可能需要等待。可用命令面板的重建索引入口刷新索引。
+- 索引选项可分别开关正文、中文双字和中文拼音。拼音索引覆盖文件名、别名和标题，不索引正文；全拼与首字母都可使用，纯英文精确命中仍优先于拼音命中。
 - 历史天数设置只控制显示范围，不会自动删除历史文件。
 - 插件没有遥测，也不读取仓库以外的文件。
 - **全局和互联网模式可能把输入文本发送给已启用搜索引擎的建议词接口。** 不希望发送输入时，请禁用对应引擎或清空建议词接口。执行网页搜索时，会打开对应搜索网址。
@@ -179,4 +180,4 @@ MIT License. See [LICENSE](LICENSE). / 本项目使用 MIT 许可证，详见 [L
 
 快捷键在插件设置的“搜索快捷键 → 配置快捷键”中以表格编辑。每行独立选择功能、组合键、启用状态、生效范围和可选的 Shift 反向动作；同一功能可绑定多组按键。支持录入或手动输入、增删、还原已保存和默认绑定。修改后保存，冲突或保存失败时保留草稿。旧的类别切换快捷键自动迁移；默认 Alt+左右键循环切换类别。全局打开搜索仍通过 Obsidian 的快捷键设置配置。
 
-单字符查询支持字母、数字、中文、标点和表情符号的字面匹配；中文索引保留独立单字及词尾字。文件名相关度依次优先完整名称、前缀、连续包含，再按词距细排；别名沿用同一排序。正文回退扫描最多并行读取 8 篇笔记，查询过期后不再继续调度读取。
+单字符查询支持字母、数字、中文、标点和表情符号的字面匹配；中文索引保留独立单字及词尾字，并可为文件名、别名和标题建立拼音全拼与首字母词条。文件名相关度依次优先完整名称、前缀、连续包含，再按词距细排；别名沿用同一排序。严格模式无命中时，先要求查询中的每个汉字都出现（允许不相邻），仍为空才退回中文双字 OR 召回。正文回退扫描最多并行读取 8 篇笔记，查询过期后不再继续调度读取。

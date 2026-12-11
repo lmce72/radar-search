@@ -7,7 +7,7 @@ export interface SearchEngine {id:string;name:string;url:string;suggest:string;e
 export interface AiSource {id:string;name:string;provider:'tavily'|'exa'|'jina'|'custom';apiKey:string;endpoint:string;model:string;enabled:boolean}
 export interface WebSource {label:string;domain:string}
 export interface SearchPreset {name:string;mode:'白名单'|'黑名单';excludeFolders:string[];icon?:string}
-export interface IndexSettings {enabled:boolean;content:boolean;bigrams:boolean;debug:boolean}
+export interface IndexSettings {enabled:boolean;content:boolean;bigrams:boolean;pinyin:boolean;debug:boolean}
 export interface SearchSettings {
   excludePaths:string[];defaultMode:SearchMode;placeholderType:'unified'|'custom';placeholder:string;
   placeholder_global:string;placeholder_vault:string;placeholder_web:string;placeholder_ai:string;

@@ -8,7 +8,7 @@ Open a floating search for a quick lookup, keep a search page open while you exp
 
 ## What you can do
 
-- Search note names, full text, tags, properties, bookmarks, internal links, and external links. Chinese text search is supported. Click a text excerpt to open its matching location.
+- Search note names, full text, tags, properties, bookmarks, internal links, and external links. Chinese text search is supported, and full pinyin or initials find Chinese filenames, aliases, and headings. Click a text excerpt to open its matching location.
 - Switch result categories in the top bar, sort results, and exclude a note or any parent folder.
 - Save filters as reusable presets, with folder completion and built-in rule examples.
 - Move a floating search to a search page while keeping its query, category, filters, and sorting.
@@ -64,7 +64,7 @@ Settings use tables and subpages rather than JSON. Click **应用** to apply an 
 
 ## Data and privacy
 
-Settings are stored in `data.json`, history in `history/`, and the content index in memory. The first search of a large vault may take time; a command is available to rebuild the index. The history-day limit changes what is displayed, not what is deleted.
+Settings are stored in `data.json`, history in `history/`, and the content index in memory. The first search of a large vault may take time; a command is available to rebuild the index. Index options can toggle body text, CJK character pairs, and Chinese pinyin separately. Pinyin covers filenames, aliases, and headings, not body text; exact English matches still rank above pinyin matches. The history-day limit changes what is displayed, not what is deleted.
 
 There is no telemetry or reading outside your vault. **Global and internet modes can send your input to enabled search engines' suggestion endpoints.** Disable those engines or clear their suggestion URLs to prevent this. Executing a web search opens the chosen search URL. In-app web viewing needs Obsidian Web viewer; otherwise the external browser is used.
 

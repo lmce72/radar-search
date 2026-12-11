@@ -29,7 +29,7 @@ export const DEFAULT_SETTINGS: SearchSettings = {
     {id:'duckduckgo',name:'DuckDuckGo',url:'https://duckduckgo.com/?q={q}',suggest:'https://duckduckgo.com/ac/?q={q}&type=list',enabled:false},
     {id:'perplexity',name:'Perplexity AI',url:'https://www.perplexity.ai/search?q={q}',suggest:'',enabled:false}
   ],
-  searchIndex: {enabled:true,content:true,bigrams:true,debug:false}, debug:false,
+  searchIndex: {enabled:true,content:true,bigrams:true,pinyin:true,debug:false}, debug:false,
   aiProvider:'tavily',aiApiKey:'',aiEndpoint:'',aiModel:'gpt-4o-mini',aiSearchTrigger:'auto',aiSources:[],activeAiSourceIds:null
 };
 
@@ -99,7 +99,7 @@ export function validateSetting(key: string, value: unknown): unknown {
   }
   if (key==='searchIndex') {
     if (!value || typeof value!=='object' || Array.isArray(value) || !Object.values(value as Record<string, unknown>).every(item=>typeof item==='boolean')) throw new Error('需要布尔值组成的 JSON 对象');
-    if (Object.keys(value).some(option=>!['enabled','content','bigrams','debug'].includes(option))) throw new Error('未知索引选项');
+    if (Object.keys(value).some(option=>!['enabled','content','bigrams','pinyin','debug'].includes(option))) throw new Error('未知索引选项');
   }
   return structuredClone(value);
 }
