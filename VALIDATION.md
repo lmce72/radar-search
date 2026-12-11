@@ -1,5 +1,24 @@
 # 验证记录
 
+## 2.2.1 — 大库索引预算修复、发布与部署
+
+- 主库运行期验收发现 2.2.0 在 AstroScope 上索引降级（`state=degraded`，全部查询走实时扫描）。插桩实测：即使关闭拼音，主体词表已超过 25 万、主体 posting 已达 1,000,108；2.2.0 的拼音词条/posting 又进一步触顶。
+- 修正：主体词表上限 25 万 → 40 万，posting 上限 100 万 → 200 万；拼音词条与拼音 posting 从主体预算中分离，独立上限 15 万词条 / 25 万 posting。主库重建后 `ready`：6,010 篇、298,824 词条、1,572,529 postings、3,811ms。
+- 主库查询实测（无 fallback）：`zhongwen` 12、`xuexi` 55、`2026nian` 58、`xiangmu` 40、`bjlx` 21、`学习` 284；UI 搜索 `xuexi` 返回 27 个 Vault 文件、3 个非 Markdown 文件、8 个属性、27 个命令与 7 条 Google 建议。拼音设置保持 `pinyin:true`。
+- 355 项测试、2182 个断言通过；类型检查、两组零警告 lint、96 个源码模块检查、构建与 `release:check 2.2.1` 通过。
+- 提交 `69f821d`（预算修复）与 `a14a029`（2.2.1 发布）；tag 与 Release 均为 `2.2.1`，Check 与 Release 工作流通过。发布资产 SHA-256：`main.js 951ca815…`、`manifest.json 03c694ee…`、`styles.css 369e75c7…`，本地、远端与主库部署一致。
+- 已部署到 AstroScope：备份 `.deploy-backups/2.2.1-2026-12-11T12-49-24.997Z`，替换三个文件后重载，版本 2.2.1、`_loaded=true`。
+- 2.2.0 功能版本已发布，但因上述预算问题由 2.2.1 取代；2.2.0 的 Release 工作流与资产同样已补齐并通过。
+
+## 2.2.0 — 中文拼音与中文搜索召回优化
+
+- 拼音索引只覆盖文件名、别名和标题：逐字全拼、相邻音节全拼对与相邻首字母对进入独立命名空间；正文不建拼音词条。拼音词条有独立 `MAX_PINYIN_TERMS` 预算，不挤占主体词表预算；拼音命中权重 0.7 / 前缀 0.45 / 首字母 0.35，原文精确命中仍优先。
+- 查询侧支持连写全拼、末尾残音前缀与纯辅音首字母，例如 `zhongwen`、`zhongwens`、`zw`、`yinhang`、`yhhz`、`bjlx`、`2026nian`、`nvzhuang` / `nǚzhuāng`。多音字按上下文取音，并为单字补充多音读音；`ü` 统一写作 `v`。
+- 中文 bigram 只取相邻两个汉字，修复 `2026年` 中数字被整段中文分词吞掉的问题；混合脚本查询按「CJK 段 + 拉丁/数字段」拆分。严格查询无命中时先降级为逐字 AND，仍为空才退回 bigram OR。`normalizeText` 先做 NFKC，全角数字 `２０２６` 与半角等价。
+- 355 项测试、2182 个断言通过；类型检查、两组零警告 lint、96 个源码模块检查与构建通过。新增 `tests/pinyin-search.test.ts` 与 `tests/mixed-script-search.test.ts`。
+- 独立空库运行期验收（Obsidian 1.15.1，Electron 43.8.9，CDP 19223，临时 Vault 已清理）：插件加载成功，`searchIndex` 默认为 `{enabled,content,bigrams,pinyin:true}`；5 篇合成笔记索引 `ready`（40ms、236 词条、256 postings）。引擎与 UI 均返回：`zhongwen`/`zw` → 中文搜索笔记，`zhishiguanli`/`xiangmu` → 学习笔记（别名/标题），`2026nian` → 2026年计划，`nvzhuang` → 女装设计，`2026` → 2026年计划。设置页「中文拼音索引」行渲染为启用状态。
+- 已发布为 2.2.0；独立空库验收通过，主库随后发现大库预算问题并由 2.2.1 修正。
+
 ## 2.1.1 — 多 AI 搜索源、面板整理与类别说明精简
 
 - AI 搜索源改为列表配置：每个来源独立保存名称、平台、API Key、自定义地址、模型与启用状态；旧单平台配置自动迁移（实测 AstroScope 迁移为 `tavily-default` 并保留 Key）。
